@@ -1,0 +1,356 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as D from '../js/dates.js';
+import * as C from '../js/core.js';
+
+const at = (day, hh = 9, mm = 0) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d, hh, mm); };
+const fresh = (day = '2026-01-05') => C.newState(day); // Mon Jan 5 2026
+const mk = (s, f, day = '2026-01-05') => C.createItem(s, f, at(day));
+
+test('dates: weeks start Sunday, quarters, years', () => {
+  assert.equal(D.weekKey('2026-01-05'), 'W2026-01-04');
+  assert.equal(D.weekKey('2026-01-04'), 'W2026-01-04');
+  assert.equal(D.weekKey('2026-01-10'), 'W2026-01-04');
+  assert.equal(D.weekKey('2026-01-11'), 'W2026-01-11');
+  assert.equal(D.weekKey('2027-01-01'), 'W2026-12-27'); // week spans year
+  assert.equal(D.quarterKey('2026-03-31'), '2026-Q1');
+  assert.equal(D.quarterKey('2026-04-01'), '2026-Q2');
+  assert.ok(D.isQuarterEnd('2026-06-30'));
+  assert.ok(!D.isQuarterEnd('2026-06-29'));
+  assert.ok(D.isYearEnd('2026-12-31'));
+  assert.ok(D.isWeekEnd('2026-01-10')); // Saturday
+  assert.equal(D.periodEnd('quarter', '2026-Q1'), '2026-03-31');
+  assert.equal(D.nextPeriod('week', 'W2026-12-27'), 'W2027-01-03');
+  assert.equal(D.nextPeriod('quarter', '2026-Q4'), '2027-Q1');
+  assert.equal(D.diffDays('2026-03-07', '2026-03-09'), 2); // across US DST change
+  assert.equal(D.timeLabel(new Date(2026, 0, 1, 6, 42)), '6:42am');
+  assert.equal(D.timeLabel(new Date(2026, 0, 1, 12, 5)), '12:05pm');
+  assert.equal(D.timeLabel(new Date(2026, 0, 1, 0, 5)), '12:05am');
+});
+
+test('recurrence: weekdays and every N days', () => {
+  const s = fresh();
+  const a = mk(s, { kind: 'task', level: 'day', title: 'Gym', recur: { type: 'weekdays', days: [1, 3, 5] } });
+  assert.ok(C.isDueOn(a, '2026-01-05'));   // Mon
+  assert.ok(!C.isDueOn(a, '2026-01-06'));  // Tue
+  assert.ok(C.isDueOn(a, '2026-01-07'));   // Wed
+  assert.ok(!C.isDueOn(a, '2026-01-02'));  // before created
+  const b = mk(s, { kind: 'task', level: 'day', title: 'Water plants', recur: { type: 'everyN', n: 3 } });
+  assert.ok(C.isDueOn(b, '2026-01-05'));
+  assert.ok(!C.isDueOn(b, '2026-01-06'));
+  assert.ok(C.isDueOn(b, '2026-01-08'));
+  const c = mk(s, { kind: 'task', level: 'day', title: 'Short', recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] }, recurEnd: { type: 'date', date: '2026-01-07' } });
+  assert.ok(C.isDueOn(c, '2026-01-07'));
+  assert.ok(!C.isDueOn(c, '2026-01-08'));
+  assert.throws(() => mk(s, { kind: 'task', level: 'day', title: 'x', recur: { type: 'weekdays', days: [] } }));
+  assert.throws(() => mk(s, { kind: 'task', level: 'week', title: 'x', recur: { type: 'everyN', n: 2 } }));
+});
+
+test('parents: sub-goals need parent; one valid parent per task', () => {
+  const s = fresh();
+  assert.throws(() => mk(s, { kind: 'sub', level: 'quarter', title: 'No parent' }));
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'Lose 20 lb' });
+  const q = mk(s, { kind: 'sub', level: 'quarter', title: '7-min mile', parentId: g.id });
+  const w = mk(s, { kind: 'sub', level: 'week', title: 'Run every day', parentId: q.id });
+  const tr = mk(s, { kind: 'trait', level: 'week', title: 'Charitable' });
+  assert.ok(mk(s, { kind: 'task', level: 'day', title: 'Run', parentId: w.id }));
+  assert.ok(mk(s, { kind: 'task', level: 'day', title: 'Piano', parentId: g.id })); // skip levels
+  assert.ok(mk(s, { kind: 'task', level: 'week', title: 'Volunteer', parentId: tr.id }));
+  assert.throws(() => mk(s, { kind: 'task', level: 'quarter', title: 'x', parentId: tr.id }));
+  assert.throws(() => mk(s, { kind: 'task', level: 'quarter', title: 'x', parentId: w.id }));
+  assert.throws(() => mk(s, { kind: 'sub', level: 'quarter', title: 'x', parentId: q.id }));
+  assert.equal(g.period, '2026');
+  assert.equal(q.period, '2026-Q1');
+  assert.equal(w.period, 'W2026-01-04');
+  assert.equal(tr.period, 'W2026-01-04');
+});
+
+test('check off: completion time, metric required, no late check-off, undo only today', () => {
+  const s = fresh();
+  const t = mk(s, { kind: 'task', level: 'day', title: 'Weigh-in', recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] }, metric: { label: 'Weight', unit: 'lb' } });
+  assert.throws(() => C.checkOff(s, t.id, at('2026-01-05', 6, 58)));
+  C.checkOff(s, t.id, at('2026-01-05', 6, 58), '182.4');
+  const rec = s.records[`${t.id}@2026-01-05`];
+  assert.equal(rec.status, 'done');
+  assert.equal(rec.value, 182.4);
+  assert.equal(C.recordLine(rec), 'Weigh-in ✓ 182.4 lb 6:58am');
+  assert.throws(() => C.checkOff(s, t.id, at('2026-01-05', 7), '180'));
+  // next day: cannot undo yesterday
+  assert.throws(() => C.uncheck(s, t.id, at('2026-01-06')));
+  // correction allowed
+  C.correctMetric(s, rec.id, '181.4');
+  assert.equal(s.records[rec.id].value, 181.4);
+  // non-recurring: can't check off after its day closed
+  const o = mk(s, { kind: 'task', level: 'day', title: 'Call dentist' });
+  assert.throws(() => C.checkOff(s, o.id, at('2026-01-06')));
+  C.checkOff(s, o.id, at('2026-01-05', 10));
+  C.uncheck(s, o.id, at('2026-01-05', 11));
+  assert.equal(s.items[o.id].status, 'active');
+  assert.equal(Object.values(s.records).filter(r => r.itemId === o.id).length, 0);
+});
+
+test('closing days: missed repeats recorded, one-offs prompt, imported auto-missed, multi-day gap', () => {
+  const s = fresh();
+  const gym = mk(s, { kind: 'task', level: 'day', title: 'Gym', recur: { type: 'weekdays', days: [1, 2, 3, 4, 5] } });
+  const call = mk(s, { kind: 'task', level: 'day', title: 'Call dentist' });
+  const cal = mk(s, { kind: 'task', level: 'day', title: 'Standup', src: { calId: 'c', eventId: 'e', day: '2026-01-05' }, time: '09:00' });
+  const milk = mk(s, { kind: 'get', level: 'today', title: 'Milk' });
+  C.checkOff(s, gym.id, at('2026-01-05', 7));
+  // open app Thursday: Mon, Tue, Wed close
+  C.closeThrough(s, at('2026-01-08'));
+  assert.equal(s.meta.lastClosed, '2026-01-07');
+  assert.equal(s.records[`${gym.id}@2026-01-05`].status, 'done');
+  assert.equal(s.records[`${gym.id}@2026-01-06`].status, 'missed');
+  assert.equal(s.records[`${gym.id}@2026-01-07`].status, 'missed');
+  assert.ok(!s.records[`${gym.id}@2026-01-08`]); // today not closed
+  assert.equal(s.items[cal.id].status, 'closed');
+  assert.ok(Object.values(s.records).some(r => r.itemId === cal.id && r.status === 'missed'));
+  const types = s.prompts.map(p => [p.type, s.items[p.itemId].title]);
+  assert.deepEqual(types.sort(), [['get', 'Milk'], ['task', 'Call dentist']]);
+  // idempotent
+  C.closeThrough(s, at('2026-01-08'));
+  assert.equal(s.prompts.length, 2);
+  // resolve: move dentist to today, milk to week
+  const pd = s.prompts.find(p => p.itemId === call.id);
+  assert.deepEqual(C.promptChoices(s, pd).map(c => c[0]), ['today', 'week', 'quarter', 'drop']);
+  C.resolvePrompt(s, pd.id, 'today', at('2026-01-08'));
+  assert.equal(s.items[call.id].period, '2026-01-08');
+  assert.equal(s.items[call.id].carried, 1);
+  const moved = Object.values(s.records).find(r => r.itemId === call.id && r.status === 'moved');
+  assert.equal(moved.day, '2026-01-05');
+  assert.equal(C.recordLine(moved), 'Call dentist — Moved → Today (carried 1)');
+  const pm = s.prompts.find(p => p.itemId === milk.id);
+  C.resolvePrompt(s, pm.id, 'week', at('2026-01-08'));
+  assert.equal(s.items[milk.id].level, 'week');
+  assert.equal(s.items[milk.id].period, 'W2026-01-04');
+  assert.equal(s.prompts.length, 0);
+  // dentist appears on today's list
+  assert.ok(C.tasksForDay(s, '2026-01-08').some(t => t.id === call.id));
+});
+
+test('week close: weekly subs roll over, traits rated, weekly repeats missed, linked tasks go standalone', () => {
+  const s = fresh();
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'Lose 20 lb' });
+  const w = mk(s, { kind: 'sub', level: 'week', title: 'Run every day', parentId: g.id });
+  const tr = mk(s, { kind: 'trait', level: 'week', title: 'Charitable' });
+  const trash = mk(s, { kind: 'task', level: 'day', title: "Take out grandma's trash", parentId: tr.id });
+  const rep = mk(s, { kind: 'task', level: 'day', title: 'Call grandma', parentId: tr.id, recur: { type: 'weekdays', days: [2] }, recurEnd: { type: 'parent' } });
+  const meal = mk(s, { kind: 'task', level: 'week', title: 'Meal prep', recur: { type: 'weekly' } });
+  C.checkOff(s, trash.id, at('2026-01-05', 17, 10));
+  C.closeThrough(s, at('2026-01-11')); // Sunday next week
+  // sub rolled
+  assert.equal(s.items[w.id].period, 'W2026-01-11');
+  assert.ok(Object.values(s.records).some(r => r.itemId === w.id && r.status === 'rolled'));
+  // weekly repeat missed
+  assert.equal(s.records[`${meal.id}@W2026-01-04`].status, 'missed');
+  assert.equal(s.records[`${meal.id}@W2026-01-04`].day, '2026-01-10');
+  // trait prompt
+  const tp = s.prompts.find(p => p.type === 'trait');
+  assert.ok(tp);
+  const sum = C.traitSummary(s, tr.id);
+  assert.equal(sum.done, 1);       // trash done
+  assert.equal(sum.counted, 2);    // + Tue call missed
+  C.resolvePrompt(s, tp.id, '4', at('2026-01-11'));
+  assert.equal(s.items[tr.id].status, 'closed');
+  assert.equal(s.items[tr.id].rating, 4);
+  assert.equal(s.items[rep.id].status, 'ended'); // ended with parent
+  const row = C.traitRow(s, tr.id);
+  assert.equal(row[1], 'Charitable');
+  assert.equal(row[2], '4');
+  assert.equal(row[3], '50%');
+});
+
+test('trait task moved forward after trait closes becomes standalone', () => {
+  const s = fresh();
+  const tr = mk(s, { kind: 'trait', level: 'week', title: 'Charitable' });
+  const t = mk(s, { kind: 'task', level: 'day', title: 'Donate clothes', parentId: tr.id }, '2026-01-10');
+  C.closeThrough(s, at('2026-01-11'));
+  const tp = s.prompts.find(p => p.type === 'trait');
+  C.resolvePrompt(s, tp.id, '3', at('2026-01-11'));
+  const p = s.prompts.find(p => p.itemId === t.id);
+  C.resolvePrompt(s, p.id, 'today', at('2026-01-11'));
+  assert.equal(s.items[t.id].parentId, null);
+  assert.deepEqual(C.locOf(s, s.items[t.id]), { tab: 'tasks', col: 'day' });
+});
+
+test('quarter + year close order on Jan 1: subs roll, goal keep/drop', () => {
+  const s = C.newState('2026-12-30');
+  const g = C.createItem(s, { kind: 'goal', level: 'year', title: 'Learn piano' }, at('2026-12-30'));
+  const q = C.createItem(s, { kind: 'sub', level: 'quarter', title: 'Learn 3 songs', parentId: g.id }, at('2026-12-30'));
+  C.closeThrough(s, at('2027-01-01'));
+  assert.equal(s.items[q.id].period, '2027-Q1');
+  const gp = s.prompts.find(p => p.type === 'goal');
+  assert.ok(gp);
+  C.resolvePrompt(s, gp.id, 'keep', at('2027-01-01'));
+  assert.equal(s.items[g.id].period, '2027');
+  assert.equal(s.items[g.id].status, 'active');
+  // drop path on a second goal
+  const s2 = C.newState('2026-12-30');
+  const g2 = C.createItem(s2, { kind: 'goal', level: 'year', title: 'Buy car' }, at('2026-12-30'));
+  const q2 = C.createItem(s2, { kind: 'sub', level: 'quarter', title: 'Save 5k', parentId: g2.id }, at('2026-12-30'));
+  const t2 = C.createItem(s2, { kind: 'task', level: 'day', title: 'Transfer', parentId: g2.id, recur: { type: 'weekdays', days: [1] }, recurEnd: { type: 'parent' } }, at('2026-12-30'));
+  const t3 = C.createItem(s2, { kind: 'task', level: 'day', title: 'Check prices', parentId: g2.id, recur: { type: 'weekdays', days: [2] }, recurEnd: { type: 'never' } }, at('2026-12-30'));
+  C.closeThrough(s2, at('2027-01-01'));
+  C.resolvePrompt(s2, s2.prompts.find(p => p.type === 'goal').id, 'drop', at('2027-01-01'));
+  assert.equal(s2.items[g2.id].status, 'dropped');
+  assert.equal(s2.items[q2.id].status, 'dropped');
+  assert.equal(s2.items[t2.id].status, 'ended');
+  assert.equal(s2.items[t3.id].status, 'active');
+  assert.equal(s2.items[t3.id].parentId, null);
+});
+
+test('dropped weekly repeat mid-week is not also recorded missed', () => {
+  const s = fresh();
+  const meal = mk(s, { kind: 'task', level: 'week', title: 'Meal prep', recur: { type: 'weekly' } });
+  C.dropItem(s, meal.id, '2026-01-06');
+  C.closeThrough(s, at('2026-01-11'));
+  assert.ok(!s.records[`${meal.id}@W2026-01-04`]);
+  assert.equal(Object.values(s.records).filter(r => r.itemId === meal.id).length, 1);
+});
+
+test('progress = (subs done + instances done) / (subs + instances due)', () => {
+  const s = fresh();
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'Lose 20 lb' });
+  const q1 = mk(s, { kind: 'sub', level: 'quarter', title: 'A', parentId: g.id });
+  mk(s, { kind: 'sub', level: 'quarter', title: 'B', parentId: g.id });
+  const run = mk(s, { kind: 'task', level: 'day', title: 'Run', parentId: q1.id, recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] } });
+  C.checkOff(s, run.id, at('2026-01-05'));
+  C.closeThrough(s, at('2026-01-06'));
+  C.checkOff(s, run.id, at('2026-01-06'));
+  C.closeThrough(s, at('2026-01-08')); // Jan 7 missed
+  C.checkOff(s, q1.id, at('2026-01-08'));
+  const p = C.goalProgress(s, g.id, '2026');
+  // subs: 1/2, runs: Jan5 ✓ Jan6 ✓ Jan7 ✗ → 2/3 ; total 3/5
+  assert.deepEqual([p.done, p.total, p.pct], [3, 5, 60]);
+  assert.equal(C.goalProgress(s, g.id, '2027').total, 1); // B still active counts; restarts
+});
+
+test('waiting gets: timer expiry prompts; no = decided against', () => {
+  const s = fresh();
+  const p3 = mk(s, { kind: 'get', level: 'waiting', title: '3D printer', waitUntil: '2026-01-19' });
+  C.closeThrough(s, at('2026-01-18'));
+  assert.equal(s.prompts.filter(p => p.type === 'wait').length, 0);
+  C.closeThrough(s, at('2026-01-19'));
+  const wp = s.prompts.find(p => p.type === 'wait');
+  assert.ok(wp);
+  assert.throws(() => C.resolvePrompt(s, wp.id, 'waiting', at('2026-01-19')));
+  C.resolvePrompt(s, wp.id, 'waiting', at('2026-01-19'), 14);
+  assert.equal(s.items[p3.id].waitUntil, '2026-02-02');
+  C.closeThrough(s, at('2026-02-02'));
+  const wp2 = s.prompts.find(p => p.type === 'wait');
+  C.resolvePrompt(s, wp2.id, 'no', at('2026-02-02'));
+  assert.equal(s.items[p3.id].status, 'dropped');
+  assert.ok(Object.values(s.records).some(r => r.itemId === p3.id && C.recordLine(r) === '3D printer — Decided against'));
+  // get today path
+  const af = mk(s, { kind: 'get', level: 'waiting', title: 'Air fryer', waitUntil: '2026-02-03' }, '2026-02-02');
+  C.closeThrough(s, at('2026-02-03'));
+  C.resolvePrompt(s, s.prompts.find(p => p.itemId === af.id).id, 'today', at('2026-02-03'));
+  assert.equal(s.items[af.id].level, 'today');
+  assert.equal(s.items[af.id].period, '2026-02-03');
+});
+
+test('scheduled task moved forward clears schedule and queues calendar delete', () => {
+  const s = fresh();
+  const t = mk(s, { kind: 'task', level: 'day', title: 'Dentist', sched: { date: '2026-01-05', time: '15:00', dur: 30 } });
+  assert.equal(s.calOps.length, 1);
+  t.calEventId = 'evt1';
+  s.calOps = [];
+  C.closeThrough(s, at('2026-01-06'));
+  C.resolvePrompt(s, s.prompts[0].id, 'week', at('2026-01-06'));
+  assert.equal(s.items[t.id].sched, null);
+  assert.deepEqual(s.calOps[0], { op: 'delete', itemId: t.id, eventId: 'evt1' });
+});
+
+test('scheduled weekly task lands in the period of its date and on that day', () => {
+  const s = fresh();
+  const t = mk(s, { kind: 'task', level: 'week', title: 'Oil change', sched: { date: '2026-01-14', time: '10:00', dur: 60 } });
+  assert.equal(t.period, 'W2026-01-11');
+  assert.ok(C.tasksForDay(s, '2026-01-14').some(x => x.id === t.id));
+});
+
+test('delete removes records; delete goal marks tab deleted', () => {
+  const s = fresh();
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'G' });
+  const t = mk(s, { kind: 'task', level: 'day', title: 'T', parentId: g.id });
+  C.checkOff(s, t.id, at('2026-01-05'));
+  s.dirty = {};
+  C.deleteItem(s, g.id);
+  assert.equal(Object.keys(s.items).length, 0);
+  assert.equal(Object.keys(s.records).length, 0);
+  assert.equal(s.dirty[`deletedTab|${g.id}`], 'G');
+});
+
+test('sheet layout and cell text', () => {
+  const s = fresh();
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'Lose 20 lb' });
+  const q = mk(s, { kind: 'sub', level: 'quarter', title: 'Run a 7-minute mile', parentId: g.id });
+  const w1 = mk(s, { kind: 'sub', level: 'week', title: 'Run every day', parentId: q.id });
+  const w2 = mk(s, { kind: 'sub', level: 'week', title: 'Meal prep', parentId: g.id });
+  const run = mk(s, { kind: 'task', level: 'day', title: '15-min run', parentId: w1.id });
+  const L = C.goalLayout(s, g.id);
+  assert.deepEqual(L.map(c => c.key), ['date', 'direct', 'q:' + q.id, 'w:' + w1.id, 'w:' + w2.id]);
+  assert.equal(L[3].banner, 'Run a 7-minute mile');
+  assert.equal(L[4].banner, '');
+  C.checkOff(s, run.id, at('2026-01-05', 6, 42));
+  assert.equal(C.cellText(s, g.id, '2026-01-05', 'w:' + w1.id), '15-min run ✓ 6:42am');
+  assert.ok(s.dirty[`${g.id}|2026-01-05|w:${w1.id}`]);
+  const solo = mk(s, { kind: 'task', level: 'day', title: 'Call dentist' });
+  C.closeThrough(s, at('2026-01-06'));
+  C.resolvePrompt(s, s.prompts[0].id, 'drop', at('2026-01-06'));
+  assert.equal(C.cellText(s, 'tasks', '2026-01-05', 'day'), 'Call dentist — Dropped');
+});
+
+test('state survives JSON round trip', () => {
+  const s = fresh();
+  mk(s, { kind: 'goal', level: 'year', title: 'G' });
+  const copy = JSON.parse(JSON.stringify(s));
+  assert.deepEqual(copy, s);
+});
+
+test('calendar import: create, move, delete, keep done, multi-day, all-day', () => {
+  const s = fresh();
+  const now = at('2026-01-05', 8);
+  const ev = (o) => ({ calId: 'primary', id: 'e1', title: 'Standup', allDay: false, start: at('2026-01-05', 9).toISOString(), end: at('2026-01-05', 9, 15).toISOString(), ...o });
+  let r = C.importEvents(s, [ev()], '2026-01-05', '2026-01-12', now);
+  assert.equal(r.added, 1);
+  const t = Object.values(s.items)[0];
+  assert.equal(t.time, '09:00');
+  assert.equal(t.period, '2026-01-05');
+  // re-import unchanged: no-op
+  r = C.importEvents(s, [ev()], '2026-01-05', '2026-01-12', now);
+  assert.deepEqual(r, { added: 0, removed: 0, changed: 0 });
+  // moved to Jan 6 → old removed, new added
+  r = C.importEvents(s, [ev({ start: at('2026-01-06', 9).toISOString(), end: at('2026-01-06', 10).toISOString() })], '2026-01-05', '2026-01-12', now);
+  assert.equal(r.added, 1); assert.equal(r.removed, 1);
+  const t2 = Object.values(s.items)[0];
+  assert.equal(t2.period, '2026-01-06');
+  // done today, then deleted in calendar → stays
+  const s2 = fresh();
+  C.importEvents(s2, [ev()], '2026-01-05', '2026-01-12', now);
+  const x = Object.values(s2.items)[0];
+  C.checkOff(s2, x.id, at('2026-01-05', 9, 20));
+  C.importEvents(s2, [], '2026-01-05', '2026-01-12', now);
+  assert.ok(s2.items[x.id]);
+  // multi-day all-day: Jan 7-9 (end exclusive Jan 10)
+  const s3 = fresh();
+  C.importEvents(s3, [{ calId: 'p', id: 'trip', title: 'Trip', allDay: true, startDay: '2026-01-07', endDay: '2026-01-10' }], '2026-01-05', '2026-01-12', now);
+  assert.deepEqual(Object.values(s3.items).map(i => i.period).sort(), ['2026-01-07', '2026-01-08', '2026-01-09']);
+  // imported tasks are standalone daily
+  assert.deepEqual(C.locOf(s3, Object.values(s3.items)[0]), { tab: 'tasks', col: 'day' });
+});
+
+test('goals calendar read-back: drag moves task, delete clears schedule, pending local edit wins', () => {
+  const s = fresh();
+  const now = at('2026-01-05', 8);
+  const t = mk(s, { kind: 'task', level: 'week', title: 'Oil change', sched: { date: '2026-01-07', time: '10:00', dur: 60 } });
+  t.calEventId = 'g1'; s.calOps = [];
+  C.readbackGoalEvents(s, [{ id: 'g1', start: at('2026-01-13', 14).toISOString(), end: at('2026-01-13', 15).toISOString() }], '2026-01-05', '2026-07-01', now);
+  assert.deepEqual(s.items[t.id].sched, { date: '2026-01-13', time: '14:00', dur: 60 });
+  assert.equal(s.items[t.id].period, 'W2026-01-11');
+  C.readbackGoalEvents(s, [], '2026-01-05', '2026-07-01', now);
+  assert.equal(s.items[t.id].sched, null);
+  const u = mk(s, { kind: 'task', level: 'day', title: 'Dentist', sched: { date: '2026-01-05', time: '15:00', dur: 30 } });
+  u.calEventId = 'g2';
+  C.readbackGoalEvents(s, [], '2026-01-05', '2026-07-01', now); // op pending → untouched
+  assert.ok(s.items[u.id].sched);
+});

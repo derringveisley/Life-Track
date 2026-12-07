@@ -1,0 +1,144 @@
+// Runs the real Apps Script code against an in-memory mock, driven by the real sync module.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadGas } from './gas-mock.js';
+import * as C from '../js/core.js';
+import * as S from '../js/sync.js';
+
+const at = (day, hh = 9, mm = 0) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d, hh, mm); };
+
+function setup() {
+  const g = loadGas();
+  const transport = async (url, secret, ops) => {
+    const r = g.post({ secret, ops });
+    if (!r.ok) throw new Error(r.error);
+    for (const x of r.results) if (!x.ok) throw new Error('op failed: ' + x.error);
+    return r.results;
+  };
+  return { g, transport };
+}
+
+const tab = (g, title) => g.ss.getSheetByName(title);
+const rowsOf = sh => sh.grid.map(r => r.slice());
+
+test('unpaired callers are refused; wrong secret refused', async () => {
+  const { g } = setup();
+  assert.equal(g.post({ ops: [{ op: 'info' }] }).error, 'not paired');
+  const p = g.post({ ops: [{ op: 'pair' }] });
+  assert.ok(p.results[0].data.secret);
+  assert.equal(g.post({ secret: 'nope', ops: [{ op: 'info' }] }).error, 'unauthorized');
+  assert.equal(g.post({ ops: [{ op: 'pair' }] }).error, 'unauthorized'); // already paired
+});
+
+test('end to end against real script: goal tree sheet with banners, date rows, traits, tasks, gets, backup', async () => {
+  const { g, transport } = setup();
+  const conn = { url: 'x', secret: (await S.pair('x', transport)).secret };
+  const s = C.newState('2026-01-05');
+  const d0 = at('2026-01-05', 6);
+  const goal = C.createItem(s, { kind: 'goal', level: 'year', title: 'Lose 20 lb' }, d0);
+  const q = C.createItem(s, { kind: 'sub', level: 'quarter', title: 'Run a 7-minute mile', parentId: goal.id }, new Date(+d0 + 1));
+  const w = C.createItem(s, { kind: 'sub', level: 'week', title: 'Run every day', parentId: q.id }, new Date(+d0 + 2));
+  const run = C.createItem(s, { kind: 'task', level: 'day', title: '15-min run', parentId: w.id, recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] } }, new Date(+d0 + 3));
+  const weigh = C.createItem(s, { kind: 'task', level: 'day', title: 'Weigh-in', parentId: goal.id, metric: { label: 'Weight', unit: 'lb' }, recur: { type: 'weekdays', days: [1] } }, new Date(+d0 + 4));
+  const tr = C.createItem(s, { kind: 'trait', level: 'week', title: 'Charitable' }, d0);
+  const trash = C.createItem(s, { kind: 'task', level: 'day', title: "Take out grandma's trash", parentId: tr.id }, d0);
+  const solo = C.createItem(s, { kind: 'task', level: 'day', title: '=Call dentist' }, d0); // formula-looking title
+  const milk = C.createItem(s, { kind: 'get', level: 'today', title: 'Milk' }, d0);
+  C.checkOff(s, run.id, at('2026-01-05', 6, 42));
+  C.checkOff(s, weigh.id, at('2026-01-05', 6, 58), 182.4);
+  C.checkOff(s, trash.id, at('2026-01-05', 17, 10));
+  C.checkOff(s, milk.id, at('2026-01-05', 18, 0));
+  await S.syncOnce(s, conn, at('2026-01-05', 19), transport);
+
+  // tab order
+  assert.deepEqual(g.ss.getSheets().map(x => x.name), ['Lose 20 lb', 'Traits', 'Tasks', 'Gets', '_backup']);
+  const gt = tab(g, 'Lose 20 lb');
+  const G = rowsOf(gt);
+  assert.deepEqual(G[0].slice(0, 4), ['date', 'direct', 'q:' + q.id, 'w:' + w.id]);   // hidden key row
+  assert.deepEqual(G[1].slice(0, 4), ['', '', 'Run a 7-minute mile', '']);           // banner row (merged C:D)
+  assert.deepEqual(gt.merges, [[2, 3, 2]]);
+  assert.deepEqual(G[2].slice(0, 4), ['Date', 'Direct', '(direct)', 'Run every day']);
+  assert.equal(G[3][0], '2026-01-05 Mon');
+  assert.equal(G[3][1], 'Weigh-in ✓ 182.4 lb 6:58am');
+  assert.equal(G[3][3], '15-min run ✓ 6:42am');
+
+  // next day: missed run, new weekly sub under the quarterly → column inserted inside the banner group
+  C.closeThrough(s, at('2026-01-07', 8));
+  for (const p of s.prompts.slice()) C.resolvePrompt(s, p.id, p.type === 'get' ? 'drop' : 'drop', at('2026-01-07', 8));
+  const w2 = C.createItem(s, { kind: 'sub', level: 'week', title: 'Hill sprints', parentId: q.id }, at('2026-01-07', 8));
+  const w3 = C.createItem(s, { kind: 'sub', level: 'week', title: 'Meal prep', parentId: goal.id }, at('2026-01-07', 8, 1));
+  await S.syncOnce(s, conn, at('2026-01-07', 9), transport);
+  const G2 = rowsOf(gt);
+  assert.deepEqual(G2[0].slice(0, 6), ['date', 'direct', 'q:' + q.id, 'w:' + w.id, 'w:' + w2.id, 'w:' + w3.id]);
+  assert.deepEqual(gt.merges, [[2, 3, 3]]);
+  assert.deepEqual(G2[2].slice(0, 6), ['Date', 'Direct', '(direct)', 'Run every day', 'Hill sprints', 'Meal prep']);
+  // existing data shifted correctly with the inserted column
+  assert.equal(G2[3][3], '15-min run ✓ 6:42am');
+  assert.equal(G2[3][4] ?? '', '');
+  assert.equal(G2[4][0], '2026-01-06 Tue');
+  assert.equal(G2[4][3], '15-min run ✗');
+
+  // tasks tab: formula-looking text is escaped; dropped
+  const T = rowsOf(tab(g, 'Tasks'));
+  assert.deepEqual(T[2].slice(0, 4), ['Date', 'Daily', 'Weekly', 'Quarterly']);
+  assert.equal(T[3][1], "'=Call dentist — Dropped");
+  // gets
+  const Gt = rowsOf(tab(g, 'Gets'));
+  assert.equal(Gt[3][1], 'Milk ✓ 6:00pm');
+  // traits row
+  const Tr = rowsOf(tab(g, 'Traits'));
+  assert.equal(Tr[0][1], 'Week of');
+  assert.equal(Tr[1][0], tr.id);
+  assert.equal(Tr[1][2], 'Charitable');
+  assert.match(Tr[1][5], /Take out grandma's trash ✓ 5:10pm/);
+  // backup is hidden and restorable
+  assert.ok(tab(g, '_backup').hidden);
+  const restored = await S.restore(conn, transport);
+  assert.ok(restored.items[goal.id]);
+
+  // backfilled earlier date inserts a row in order (correction to Jan 5 weigh-in)
+  const rec = Object.values(s.records).find(r => r.itemId === weigh.id);
+  C.correctMetric(s, rec.id, 181.9);
+  await S.syncOnce(s, conn, at('2026-01-07', 10), transport);
+  assert.equal(rowsOf(gt)[3][1], 'Weigh-in ✓ 181.9 lb 6:58am');
+
+  // rename goal → tab renamed; delete goal → "(deleted)" and order kept
+  C.editItem(s, goal.id, { title: 'Lose 25 lb' });
+  await S.syncOnce(s, conn, at('2026-01-07', 11), transport);
+  assert.equal(g.ss.getSheets()[0].name, 'Lose 25 lb');
+  C.deleteItem(s, goal.id);
+  await S.syncOnce(s, conn, at('2026-01-07', 12), transport);
+  assert.deepEqual(g.ss.getSheets().map(x => x.name), ['Lose 25 lb (deleted)', 'Traits', 'Tasks', 'Gets', '_backup']);
+});
+
+test('calendar: Goals calendar created once; scheduled task event lifecycle; import skips holidays/declined', async () => {
+  const { g, transport } = setup();
+  const conn = { url: 'x', secret: (await S.pair('x', transport)).secret };
+  const me = g.cals['me@gmail.com'];
+  me.events.a = { id: 'a', title: 'Dentist', start: at('2026-01-06', 15), end: at('2026-01-06', 16) };
+  me.events.b = { id: 'b', title: 'Declined mtg', start: at('2026-01-06', 10), end: at('2026-01-06', 11), status: 'NO' };
+  g.cals['en.usa#holiday@group.v.calendar.google.com'].events.h = { id: 'h', title: 'Holiday', start: at('2026-01-06', 0), end: at('2026-01-07', 0), allDay: true };
+  const s = C.newState('2026-01-05');
+  const now = at('2026-01-05', 7);
+  const t = C.createItem(s, { kind: 'task', level: 'day', title: 'Run', sched: { date: '2026-01-05', time: '06:30', dur: 20 }, recur: { type: 'weekdays', days: [1, 3, 5] }, recurEnd: { type: 'date', date: '2026-03-01' } }, now);
+  const o = C.createItem(s, { kind: 'task', level: 'week', title: 'Oil change', sched: { date: '2026-01-08', time: '10:00', dur: 60 } }, now);
+  await S.syncOnce(s, conn, now, transport);
+  const goalsId = s.cal.goalsCalId;
+  assert.match(goalsId, /^goals/);
+  const gc = g.cals[goalsId];
+  const ser = gc.events[s.items[t.id].calEventId];
+  assert.ok(ser.series);
+  assert.deepEqual(ser.rec.rules[0].calls.map(c => c[0]), ['onlyOnWeekdays', 'until']);
+  assert.equal(JSON.stringify(ser.rec.rules[0].calls[0][1][0]), JSON.stringify(['MO', 'WE', 'FR']));
+  // imported: only Dentist
+  const imported = Object.values(s.items).filter(i => i.src);
+  assert.deepEqual(imported.map(i => [i.title, i.period, i.time]), [['Dentist', '2026-01-06', '15:00']]);
+  // second sync: no duplicate calendar
+  await S.syncOnce(s, conn, now, transport);
+  assert.equal(Object.keys(g.cals).filter(k => k.startsWith('goals')).length, 1);
+  // drop the oil change → event deleted
+  const oid = s.items[o.id].calEventId;
+  C.dropItem(s, o.id, '2026-01-05');
+  await S.syncOnce(s, conn, now, transport);
+  assert.ok(!gc.events[oid]);
+});

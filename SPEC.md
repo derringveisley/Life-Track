@@ -1,0 +1,124 @@
+# Goal Tracker — Specification
+
+Standalone Home Screen web app (PWA). Hosted on GitHub Pages. Works offline.
+Data lives on the device (IndexedDB). Each person signs into their own Google
+account; the app writes their own Google Sheet and reads/writes their own
+Google Calendar. No claude.ai dependency.
+
+## Sections (in this order everywhere except the opening screen)
+
+| Section | Levels | Notes |
+|---|---|---|
+| **Goals** | Yearly goals → Quarterly sub-goals → Weekly sub-goals | Yearly holds goals only |
+| **Traits** | Weekly | Character traits only; separate from Goals |
+| **Tasks** | Daily, Weekly, Quarterly | Recurring, scheduled, or imported from calendar |
+| **Gets** | Today, This Week, Waiting | Shopping list; anything bigger is a Goal |
+
+The app opens to **Today** (pending reviews/prompts first, then today's tasks and gets).
+Tab bar: Today · Goals · Traits · Tasks · Gets.
+
+## Periods
+- Day ends at local midnight (device clock).
+- Week = Sunday–Saturday.
+- Quarters = calendar (Q1 Jan–Mar …). Year = Jan–Dec.
+- A week belongs to itself; quarter/year boundaries inside a week don't affect weekly items.
+
+## Goals
+- **Yearly goal**: title. Progress = (sub-goals done + task instances done) ÷
+  (all sub-goals + task instances due so far), counted within the current year.
+  Restarts each year if the goal is kept.
+- **Quarterly sub-goal**: parent = a yearly goal.
+- **Weekly sub-goal**: parent = a quarterly sub-goal or a yearly goal.
+- Sub-goals must have a parent. Standalone things are tasks.
+- Sub-goals are checked off manually.
+- Unmet weekly and quarterly sub-goals **roll over automatically**.
+- Unmet yearly goals: year-end review asks **Keep** (carry to next year) or **Drop**.
+- Any goal/sub-goal can be **Dropped** (recorded) or **Deleted** (mistake, no record) at any time.
+- Dropping/finishing a parent: sub-goals under a dropped parent are dropped too;
+  recurring tasks set to "end with parent" stop; other tasks become standalone.
+- Goal page shows the tree, progress bar, and a chart per metric with optional target line.
+
+## Traits
+- Weekly only. Ends each week.
+- Daily and weekly tasks can link to a trait.
+- End-of-week review lists the trait's linked tasks (✓/✗ with times) and asks
+  "How <trait> were you this week?" 1–5.
+- When a trait ends: recurring linked tasks set to "end with parent" stop;
+  non-recurring linked tasks moved forward become standalone.
+
+## Tasks
+- Levels: daily, weekly, quarterly.
+- A task links to at most ONE parent:
+  - daily → weekly sub-goal, quarterly sub-goal, yearly goal, or trait
+  - weekly → quarterly sub-goal, yearly goal, or trait
+  - quarterly → yearly goal
+- **Recurring**:
+  - daily tasks: specific weekdays, or every N days
+  - weekly tasks: every week
+  - quarterly tasks: every quarter
+  - End: with parent / on a date / never (chosen per task)
+- Missed recurring instance → recorded "Not done", no carry-over.
+- **Completion time** recorded on every check-off.
+- **Metric** (optional): task asks for a number when checked off (label, unit, optional target).
+- **Scheduled** (optional): date + time + length (default 30 min) → event on the Goals calendar.
+  Weekly/quarterly scheduled tasks also appear on that day's Today list.
+- No late check-offs: done/not-done locks at midnight. Today's check-offs can be undone.
+- Metric values can be corrected any time; the sheet updates.
+- **Drop** = recorded. **Delete** = mistake, removes its records.
+
+## Gets
+- Today, This Week lists.
+- **Waiting**: item + timer (3 days, 1 week, 2 weeks, 1 month, custom). When the timer
+  ends, next app open asks "Still want <item>?" → Get today / This week / Wait longer / No.
+  "No" is recorded as "Decided against".
+
+## Review (runs on app open for every period that ended since last open)
+Order: days → week → quarter → year. Covers multiple missed days.
+- Recurring tasks not done → recorded ✗ automatically.
+- Calendar-imported tasks not done → recorded ✗, no move options (calendar owns the date).
+- Unfinished non-recurring daily tasks → Today / This week / This quarter / Drop.
+- Unfinished weekly tasks → Next week / This quarter / Drop.
+- Unfinished quarterly tasks → Next quarter / Drop.
+- Unfinished today gets → Today / This week / Waiting / Drop.
+- Unfinished weekly gets → Next week / Waiting / Drop.
+- Weekly & quarterly sub-goals → roll over automatically (recorded).
+- Traits → rate 1–5.
+- Yearly goals → Keep / Drop.
+- Expired waiting gets → Get today / This week / Wait longer / No.
+- Every outcome is recorded; "Times carried" increments on each move.
+- Moving a scheduled task forward clears its time and deletes its event.
+
+## Google Calendar
+- Import: every event from every calendar (today + next 7 days) becomes a daily task
+  on its date with its time. Multi-day → one task per day. Skip declined events,
+  holiday and birthday calendars, and the app's own Goals calendar.
+- Imported tasks follow the calendar: moved event → task moves; deleted event →
+  task removed unless already checked off. Imported tasks can't link to goals/traits.
+- Write: scheduled tasks → events on a "Goals" calendar the app creates.
+  App edits/moves/drops/deletes keep the event in sync. Dragging a one-off event in
+  Google Calendar updates the task's time on next open (moving it to another
+  week/quarter moves the task to that period). Checking off adds ✓ to the event title.
+  Recurring scheduled tasks become a recurring event (series-level sync only).
+- Sync runs when the app is open and online.
+
+## Google Sheet (each person's own; created by the app)
+Tab order: one tab per yearly goal (creation order) · Traits · Tasks · Gets · (hidden backup).
+- **Goal tab**: row 1 banners, row 2 column names, then one row per date.
+  Column A = date, B = Direct (items linked to the goal itself), then for each
+  quarterly sub-goal: a banner over its "(direct)" column plus one column per weekly
+  sub-goal under it. Weekly sub-goals directly under the goal follow, with no banner.
+  A sub-goal keeps one column for its whole life.
+- **Traits tab**: one row per trait per week: Week of · Trait · Rating · Done % · Tasks.
+- **Tasks tab**: standalone + calendar tasks: Date · Daily · Weekly · Quarterly.
+- **Gets tab**: Date · Today · This Week · Waiting decisions.
+- Cells read like `15-min run ✓ 6:42am`, `Weigh-in ✓ 182.4 lb 6:58am`, `Call dentist ✗`,
+  `Printer ink — Moved → Week (carried 2)`, `Dropped`.
+- Writes on every check-off plus a final write when a period closes. Offline changes queue.
+- Deleted goal → tab kept and renamed "<name> (deleted)". Renamed goal → tab renamed.
+  Duplicate names → "<name> (2)".
+- Hidden backup tab holds the full app state; **Restore** on a new phone.
+
+## Other
+- One device per person.
+- Reminders come from an iPhone Shortcut (App trigger, every app, Show Notification).
+- Google sign-in may occasionally show "Reconnect Google"; nothing is lost meanwhile.

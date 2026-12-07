@@ -1,0 +1,1026 @@
+import * as C from './core.js';
+import * as D from './dates.js';
+import * as S from './sync.js';
+import { loadState, saveState, requestPersistence, getSetting, setSetting } from './store.js';
+
+// ---------------- state ----------------
+let state = null;
+let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
+let ui = getSetting('ui', { tasksTab: 'day', getsTab: 'today' });
+let sync = { status: conn ? 'idle' : 'off', msg: '', at: null, busy: false };
+let reviewDeferredOn = null;             // day the user tapped "Later"
+let lastDay = null;
+
+const $ = s => document.querySelector(s);
+const now = () => new Date();
+const today = () => D.dayKey(now());
+
+// Element builder: never uses innerHTML for data.
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (k === 'text') el.textContent = v;
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const svgEl = (tag, attrs) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v); return el; };
+
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+// ---------------- persistence + sync ----------------
+let saving = Promise.resolve();
+function save() { saving = saving.then(() => saveState(state)).catch(e => toast('Could not save: ' + e.message)); return saving; }
+
+function commit() { save(); render(); scheduleSync(); }
+
+function act(fn) {
+  try { const r = fn(); commit(); return r; }
+  catch (e) { toast(e.message); return undefined; }
+}
+
+let syncTimer = null;
+function scheduleSync(delay = 2500) {
+  if (!conn) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(runSync, delay);
+}
+
+async function runSync() {
+  if (!conn || sync.busy) return;
+  if (!navigator.onLine) { setSync('offline', 'Offline — will sync later'); return; }
+  sync.busy = true;
+  setSync('busy', 'Syncing…');
+  try {
+    const sum = await S.syncOnce(state, conn, now());
+    if (state.sheet && state.sheet.url && conn.sheetUrl !== state.sheet.url) { conn.sheetUrl = state.sheet.url; setSetting('conn', conn); }
+    await save();
+    sync.at = new Date();
+    setSync(sum.errors ? 'err' : 'ok', sum.errors ? 'Some items didn’t sync: ' + sum.errors[0] : 'Synced');
+    render();
+  } catch (e) {
+    const m = String(e.message || e);
+    if (/unauthorized|not paired/.test(m)) setSync('err', 'Sheet disconnected — reconnect in Settings');
+    else setSync('err', navigator.onLine ? 'Sync failed — will retry' : 'Offline — will sync later');
+    scheduleSync(60000);
+  } finally {
+    sync.busy = false;
+  }
+}
+
+function setSync(status, msg) {
+  sync.status = status; sync.msg = msg;
+  const b = $('#syncBtn');
+  b.className = 'pill ' + ({ ok: 'ok', err: 'err', busy: 'busy' }[status] || '');
+  const label = { off: 'Not connected', idle: 'Ready', busy: 'Syncing…', ok: 'Synced', err: 'Sync issue', offline: 'Offline' }[status];
+  b.textContent = label;
+  b.title = msg || label;
+}
+
+// ---------------- labels ----------------
+const DOWS = D.DOW_SHORT;
+function repeatLabel(it) {
+  const r = it.recur;
+  if (!r) return '';
+  if (r.type === 'weekdays') {
+    const d = [...r.days].sort();
+    if (d.length === 7) return 'Every day';
+    if (d.join() === '1,2,3,4,5') return 'Weekdays';
+    if (d.join() === '0,6') return 'Weekends';
+    return d.map(x => DOWS[x]).join(', ');
+  }
+  if (r.type === 'everyN') return r.n === 1 ? 'Every day' : `Every ${r.n} days`;
+  if (r.type === 'weekly') return 'Every week';
+  if (r.type === 'quarterly') return 'Every quarter';
+  return '';
+}
+
+function chain(it) {
+  const parts = [];
+  let p = C.parent(state, it), guard = 0;
+  while (p && guard++ < 6) { parts.unshift(p); p = C.parent(state, p); }
+  return parts;
+}
+
+function chainTag(it) {
+  const parts = chain(it);
+  if (!parts.length) return null;
+  if (parts[0].kind === 'trait') return h('span', { class: 'tag trait' }, '✦ ', parts[0].title);
+  return h('span', { class: 'tag goal' }, '◆ ', parts.map(p => p.title).join(' › '));
+}
+
+const kindName = { goal: 'Goal', sub: 'Sub-goal', trait: 'Trait', task: 'Task', get: 'Get' };
+const levelName = { year: 'Yearly', quarter: 'Quarterly', week: 'Weekly', day: 'Daily', today: 'Today', waiting: 'Waiting' };
+
+function parentLabel(p) {
+  if (p.kind === 'goal') return `Goal: ${p.title}`;
+  if (p.kind === 'trait') return `Trait: ${p.title}`;
+  return `${p.level === 'quarter' ? 'Quarterly' : 'Weekly'}: ${p.title}`;
+}
+
+// ---------------- rows ----------------
+function doneRecordToday(it, day) {
+  if (it.recur) return C.instanceRecord(state, it, C.instancePk(it, day));
+  return it.doneRec ? state.records[it.doneRec] : null;
+}
+
+function taskTime(it) { return it.time || (it.sched && it.sched.time) || null; }
+
+function taskRow(it, day = today(), opts = {}) {
+  const done = C.isDoneOn(state, it, day);
+  const rec = done ? doneRecordToday(it, day) : null;
+  const meta = [];
+  if (opts.showTime === false) { /* time column shown separately */ }
+  if (rec && rec.at) meta.push(h('span', null, '✓ ', D.timeLabel(new Date(rec.at)), typeof rec.value === 'number' ? ` · ${rec.value}${rec.unit ? ' ' + rec.unit : ''}` : ''));
+  if (it.src) meta.push(h('span', { class: 'tag cal' }, 'Calendar'));
+  if (it.recur) meta.push(h('span', null, '↻ ', repeatLabel(it)));
+  if (it.metric && !done) meta.push(h('span', null, '# ', it.metric.label || 'value', it.metric.unit ? ` (${it.metric.unit})` : ''));
+  if (it.level !== 'day' && it.sched && opts.context === 'today') meta.push(h('span', null, levelName[it.level] + ' task'));
+  if (it.carried) meta.push(h('span', null, `Carried ${it.carried}×`));
+  const tag = opts.hideChain ? null : chainTag(it);
+  if (tag) meta.push(tag);
+  const t = taskTime(it);
+  return h('li', { class: 'row' + (done ? ' done' : '') },
+    h('button', {
+      class: 'check' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false',
+      'aria-label': (done ? 'Undo ' : 'Complete ') + it.title,
+      onclick: () => toggleTask(it, day, done),
+    }),
+    opts.timeCol ? h('span', { class: 'time' }, t ? D.hhmmLabel(t) : '') : null,
+    h('div', { class: 'body' },
+      h('div', { class: 't' }, it.title),
+      meta.length ? h('div', { class: 'm' }, meta) : null),
+    h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it) }, '⋯'));
+}
+
+function toggleTask(it, day, done) {
+  if (day !== today()) { toast('Past days are locked'); return; }
+  if (done) { act(() => C.uncheck(state, it.id, now())); return; }
+  if (it.metric) { openMetric(it); return; }
+  act(() => C.checkOff(state, it.id, now()));
+}
+
+function getRow(it) {
+  const done = it.status === 'done';
+  const meta = [];
+  if (it.level === 'waiting' && it.waitUntil) {
+    const left = D.diffDays(today(), it.waitUntil);
+    meta.push(h('span', null, left > 0 ? `⏳ ${left} day${left === 1 ? '' : 's'} left` : '⏳ Ready to decide'));
+  }
+  if (done && it.doneAt) meta.push(h('span', null, '✓ ', D.timeLabel(new Date(it.doneAt))));
+  if (it.carried) meta.push(h('span', null, `Carried ${it.carried}×`));
+  return h('li', { class: 'row' + (done ? ' done' : '') },
+    it.level === 'waiting' ? h('span', { class: 'check sq get', 'aria-hidden': 'true', style: 'opacity:.35' }) :
+      h('button', {
+        class: 'check sq get' + (done ? ' on' : ''), type: 'button', 'aria-label': (done ? 'Undo ' : 'Got ') + it.title,
+        onclick: () => act(() => done ? C.uncheck(state, it.id, now()) : C.checkOff(state, it.id, now())),
+      }),
+    h('div', { class: 'body' }, h('div', { class: 't' }, it.title), meta.length ? h('div', { class: 'm' }, meta) : null),
+    h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it) }, '⋯'));
+}
+
+const sec = (title, action, ...content) => h('section', { class: 'sec' },
+  h('div', { class: 'sec-h' }, h('h2', null, title), action || null), ...content);
+const linkBtn = (label, fn) => h('button', { class: 'link', type: 'button', onclick: fn }, label);
+const list = items => items.length ? h('ul', { class: 'list' }, items) : null;
+const empty = text => h('div', { class: 'empty' }, text);
+
+// ---------------- views ----------------
+function route() {
+  const hsh = (location.hash || '#today').slice(1);
+  if (hsh.startsWith('goal-')) return { name: 'goal', id: hsh.slice(5) };
+  return { name: ['today', 'goals', 'traits', 'tasks', 'gets', 'settings'].includes(hsh) ? hsh : 'today' };
+}
+
+function render() {
+  if (!state) return;
+  const r = route();
+  const view = $('#view');
+  let node, title, sub = '';
+  const t = today();
+  switch (r.name) {
+    case 'goals': title = 'Goals'; sub = D.yearKey(t); node = viewGoals(); break;
+    case 'goal': ({ node, title, sub } = viewGoal(r.id)); break;
+    case 'traits': title = 'Traits'; sub = D.periodLabel('week', D.weekKey(t)); node = viewTraits(); break;
+    case 'tasks': title = 'Tasks'; node = viewTasks(); sub = ui.tasksTab === 'day' ? D.dayLabel(t) : ui.tasksTab === 'week' ? D.periodLabel('week', D.weekKey(t)) : D.periodLabel('quarter', D.quarterKey(t)); break;
+    case 'gets': title = 'Gets'; node = viewGets(); break;
+    case 'settings': title = 'Settings'; node = viewSettings(); break;
+    default: title = 'Today'; sub = D.dayLabel(t); node = viewToday();
+  }
+  $('#title').textContent = title;
+  $('#subtitle').textContent = sub;
+  view.replaceChildren(node);
+  for (const a of document.querySelectorAll('.tabs a')) {
+    const on = a.dataset.tab === r.name || (r.name === 'goal' && a.dataset.tab === 'goals');
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  $('#fab').hidden = r.name === 'settings';
+}
+
+function promptBanner() {
+  if (!state.prompts.length) return null;
+  return h('div', { class: 'banner' },
+    h('p', null, `${state.prompts.length} item${state.prompts.length === 1 ? '' : 's'} to review`),
+    h('button', { class: 'btn primary', type: 'button', onclick: openReview }, 'Review'));
+}
+
+function viewToday() {
+  const t = today();
+  const wrap = h('div');
+  wrap.append(promptBanner() || '');
+  if (!conn) wrap.append(h('div', { class: 'banner' }, h('p', null, 'Connect your Google Sheet to record progress and sync your calendar.'), h('a', { class: 'btn', href: '#settings' }, 'Set up')));
+  const tasks = C.tasksForDay(state, t);
+  const timed = tasks.filter(taskTime).sort((a, b) => taskTime(a).localeCompare(taskTime(b)));
+  const untimed = tasks.filter(x => !taskTime(x)).sort(sortTasks);
+  wrap.append(sec('Schedule', null, list(timed.map(it => taskRow(it, t, { timeCol: true, context: 'today' }))) || empty('Nothing scheduled today.')));
+  wrap.append(sec('Tasks', linkBtn('Add', () => openForm({ kind: 'task', level: 'day' })),
+    list(untimed.map(it => taskRow(it, t, { context: 'today' }))) || empty('No tasks for today. Tap + to add one.')));
+  const gets = C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active' || g.doneDay === t);
+  wrap.append(sec('Gets today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })),
+    list(gets.map(getRow)) || empty('Nothing to get today.')));
+  const wk = D.weekKey(t);
+  const weekTasks = C.listFor(state, 'task', 'week', wk).filter(x => !C.isDoneOn(state, x, t) && !(x.sched && x.sched.date === t));
+  const weekGets = C.listFor(state, 'get', 'week', wk).filter(g => g.status === 'active');
+  if (weekTasks.length || weekGets.length) {
+    wrap.append(sec('Still this week', linkBtn('All', () => { ui.tasksTab = 'week'; setSetting('ui', ui); location.hash = '#tasks'; }),
+      list([...weekTasks.map(it => taskRow(it, t)), ...weekGets.map(getRow)])));
+  }
+  const traits = activeTraits();
+  if (traits.length) wrap.append(sec('This week I am', null, h('div', null, traits.map(tr => h('a', { class: 'card trait', href: '#traits' }, h('h3', { style: 'margin:0' }, tr.title))))));
+  return wrap;
+}
+
+function sortTasks(a, b) {
+  const ad = C.isDoneOn(state, a, today()), bd = C.isDoneOn(state, b, today());
+  if (ad !== bd) return ad ? 1 : -1;
+  return a.createdAt.localeCompare(b.createdAt);
+}
+
+function activeTraits() {
+  const wk = D.weekKey(today());
+  return Object.values(state.items).filter(x => x.kind === 'trait' && x.status === 'active' && x.period === wk)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+// ----- Goals -----
+function viewGoals() {
+  const y = D.yearKey(today());
+  const goals = Object.values(state.items).filter(x => x.kind === 'goal').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const active = goals.filter(g => g.status === 'active');
+  const closed = goals.filter(g => g.status !== 'active');
+  const wrap = h('div');
+  wrap.append(promptBanner() || '');
+  wrap.append(sec('Yearly goals', linkBtn('Add goal', () => openForm({ kind: 'goal', level: 'year' })),
+    active.length ? h('div', null, active.map(g => goalCard(g, y))) : empty('No goals yet. A goal is something you want to accomplish this year — “Lose 20 lb”, “Learn piano”, “Buy a car”.')));
+  if (closed.length) wrap.append(sec('Finished & dropped', null, h('div', null, closed.map(g => goalCard(g, y)))));
+  return wrap;
+}
+
+function goalCard(g, y) {
+  const p = C.goalProgress(state, g.id, y);
+  const subs = C.children(state, g.id).filter(s => s.kind === 'sub' && s.status === 'active').length;
+  return h('a', { class: 'card', href: '#goal-' + g.id },
+    h('h3', null, g.title, g.status !== 'active' ? h('span', { class: 'muted', style: 'font-weight:400' }, ` · ${g.status === 'done' ? 'Done' : 'Dropped'}`) : ''),
+    h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': p.pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i', { style: `width:${p.pct}%` })),
+    h('div', { class: 'pct' }, h('span', null, `${p.done} of ${p.total} done`), h('span', null, `${subs} active sub-goal${subs === 1 ? '' : 's'} · ${p.pct}%`)));
+}
+
+function viewGoal(id) {
+  const g = state.items[id];
+  if (!g || g.kind !== 'goal') return { node: empty('This goal no longer exists.'), title: 'Goal', sub: '' };
+  const y = D.yearKey(today());
+  const p = C.goalProgress(state, g.id, y);
+  const wrap = h('div');
+  wrap.append(h('a', { href: '#goals', class: 'link', style: 'display:inline-block;padding:6px 0' }, '‹ Goals'));
+  wrap.append(h('div', { class: 'card' },
+    h('div', { class: 'bar' }, h('i', { style: `width:${p.pct}%` })),
+    h('div', { class: 'pct' }, h('span', null, `${p.done} of ${p.total} sub-goals & tasks done in ${y}`), h('strong', null, `${p.pct}%`)),
+    h('div', { class: 'btn-row' },
+      g.status === 'active' ? h('button', { class: 'btn', type: 'button', onclick: () => openForm({ kind: 'sub', level: 'quarter', parentId: g.id }) }, '+ Sub-goal') : null,
+      g.status === 'active' ? h('button', { class: 'btn', type: 'button', onclick: () => openForm({ kind: 'task', level: 'day', parentId: g.id }) }, '+ Task') : null,
+      h('button', { class: 'btn', type: 'button', onclick: () => openActions(g) }, 'More'))));
+
+  const tree = h('div', { class: 'tree' });
+  const kids = C.children(state, g.id);
+  const directTasks = kids.filter(k => k.kind === 'task' && showInTree(k));
+  if (directTasks.length) tree.append(sec('Tasks for this goal', null, list(directTasks.map(t => taskRow(t, today(), { hideChain: true })))));
+  const qsubs = kids.filter(k => k.kind === 'sub' && k.level === 'quarter');
+  const wsubs = kids.filter(k => k.kind === 'sub' && k.level === 'week');
+  if (qsubs.some(s => s.status === 'active')) tree.append(sec('Quarterly sub-goals', null, h('div', null, qsubs.filter(s => s.status === 'active').map(subNode))));
+  if (wsubs.some(s => s.status === 'active')) tree.append(sec('Weekly sub-goals', null, h('div', null, wsubs.filter(s => s.status === 'active').map(subNode))));
+  const closedSubs = C.descendants(state, g.id).filter(s => s.kind === 'sub' && s.status !== 'active');
+  if (closedSubs.length) tree.append(sec('Completed & dropped sub-goals', null, list(closedSubs.map(s =>
+    h('li', { class: 'row done' }, h('span', { class: 'check sq' + (s.status === 'done' ? ' on' : '') }),
+      h('div', { class: 'body' }, h('div', { class: 't' }, s.title), h('div', { class: 'm' }, `${levelName[s.level]} · ${s.status === 'done' ? 'Done ' + D.dayLabel(s.doneDay) : 'Dropped'}`)),
+      h('button', { class: 'more', type: 'button', onclick: () => openActions(s), 'aria-label': 'Options' }, '⋯'))))));
+  if (!tree.childNodes.length) tree.append(empty('Break this goal down: add a quarterly sub-goal (e.g. “Run a 7-minute mile”) or a task.'));
+  wrap.append(tree);
+
+  // metrics
+  const metricTasks = C.descendants(state, g.id).filter(t => t.kind === 'task' && t.metric);
+  for (const mt of metricTasks) wrap.append(metricBlock(mt));
+  return { node: wrap, title: g.title, sub: g.status === 'active' ? `Goal · ${g.period}` : (g.status === 'done' ? 'Done' : 'Dropped') };
+}
+
+function showInTree(t) {
+  if (t.status === 'active') return true;
+  if (t.status === 'done' && t.doneDay === today()) return true;
+  return false;
+}
+
+function subNode(s) {
+  const kids = C.children(state, s.id);
+  const tasks = kids.filter(k => k.kind === 'task' && showInTree(k));
+  const weeklies = kids.filter(k => k.kind === 'sub' && k.status === 'active');
+  return h('div', { class: 'node' },
+    h('div', { class: 'node-h' },
+      h('button', { class: 'check sq', type: 'button', 'aria-label': 'Mark sub-goal done: ' + s.title, onclick: () => markSubDone(s) }),
+      h('div', { class: 'body' },
+        h('div', { class: 'lvl' }, `${levelName[s.level]} · ${D.periodLabel(s.level, s.period)}${s.carried ? ` · rolled over ${s.carried}×` : ''}`),
+        h('div', { class: 't' }, s.title)),
+      h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + s.title, onclick: () => openActions(s) }, '⋯')),
+    list(tasks.map(t => taskRow(t, today(), { hideChain: true }))),
+    weeklies.map(subNode),
+    h('div', { class: 'adds' },
+      h('button', { class: 'chip', type: 'button', onclick: () => openForm({ kind: 'task', level: s.level === 'quarter' ? 'week' : 'day', parentId: s.id }) }, '+ Task'),
+      s.level === 'quarter' ? h('button', { class: 'chip', type: 'button', onclick: () => openForm({ kind: 'sub', level: 'week', parentId: s.id }) }, '+ Weekly sub-goal') : null));
+}
+
+async function markSubDone(s) {
+  if (await confirmSheet('Mark done?', `Mark “${s.title}” as achieved?`, 'Mark done')) act(() => C.checkOff(state, s.id, now()));
+}
+
+function metricBlock(t) {
+  const series = C.metricSeries(state, t.id);
+  const fig = h('div', { class: 'fig' });
+  const svg = svgEl('svg', { role: 'img', 'aria-label': `${t.metric.label || t.title} over time` });
+  fig.append(svg);
+  const draw = () => drawChart(svg, series, t.metric);
+  const ro = new ResizeObserver(draw);
+  ro.observe(fig);
+  const recent = series.slice(-8).reverse();
+  return sec(`${t.metric.label || t.title}${t.metric.unit ? ` (${t.metric.unit})` : ''} · ${t.title}`, null,
+    series.length ? fig : empty('No values yet. Check off this task to record one.'),
+    recent.length ? h('ul', { class: 'list vals' }, recent.map(v => h('li', { class: 'row' },
+      h('div', { class: 'body' }, h('div', { class: 't' }, D.dayLabel(v.day)), h('div', { class: 'm' }, D.timeLabel(new Date(v.at)))),
+      h('span', { class: 'num' }, String(v.value)),
+      h('button', { class: 'more', type: 'button', 'aria-label': 'Correct value', onclick: () => openCorrection(v, t) }, '✎')))) : null);
+}
+
+function drawChart(svg, series, metric) {
+  const W = svg.clientWidth || svg.parentNode.clientWidth, H = svg.clientHeight || 200;
+  svg.replaceChildren();
+  if (!W || !series.length) return;
+  const vals = series.map(s => s.value);
+  const target = metric.target !== null && metric.target !== undefined && metric.target !== '' ? +metric.target : null;
+  let lo = Math.min(...vals, ...(target !== null ? [target] : [])), hi = Math.max(...vals, ...(target !== null ? [target] : []));
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+  const L = 40, R = 10, T = 10, B = 22;
+  const d0 = series[0].day, d1 = series[series.length - 1].day;
+  const span = Math.max(1, D.diffDays(d0, d1));
+  const x = day => L + (W - L - R) * (series.length === 1 ? 0.5 : D.diffDays(d0, day) / span);
+  const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const fmt = v => (Math.abs(hi - lo) < 10 ? v.toFixed(1) : Math.round(v)).toString();
+  for (const v of [lo + pad, (lo + hi) / 2, hi - pad]) {
+    svg.append(svgEl('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'var(--line)' }));
+    const tx = svgEl('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }); tx.textContent = fmt(v); svg.append(tx);
+  }
+  if (target !== null) {
+    svg.append(svgEl('line', { x1: L, x2: W - R, y1: y(target), y2: y(target), stroke: 'var(--done)', 'stroke-dasharray': '5 4', 'stroke-width': 1.5 }));
+    const tt = svgEl('text', { x: W - R, y: y(target) - 5, 'text-anchor': 'end', style: 'fill:var(--done)' }); tt.textContent = 'Target ' + target; svg.append(tt);
+  }
+  const path = series.map((s, i) => `${i ? 'L' : 'M'}${x(s.day).toFixed(1)},${y(s.value).toFixed(1)}`).join('');
+  svg.append(svgEl('path', { d: path, fill: 'none', stroke: 'var(--goal)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  for (const s of series.slice(-40)) svg.append(svgEl('circle', { cx: x(s.day), cy: y(s.value), r: 3.2, fill: 'var(--goal)' }));
+  const a = svgEl('text', { x: L, y: H - 4 }); a.textContent = D.dayLabel(d0, false); svg.append(a);
+  if (series.length > 1 && W > 260) { const b = svgEl('text', { x: W - R, y: H - 4, 'text-anchor': 'end' }); b.textContent = D.dayLabel(d1, false); svg.append(b); }
+}
+
+// ----- Traits -----
+function viewTraits() {
+  const wrap = h('div');
+  wrap.append(promptBanner() || '');
+  const traits = activeTraits();
+  wrap.append(sec('This week', linkBtn('Add trait', () => openForm({ kind: 'trait', level: 'week' })),
+    traits.length ? h('div', null, traits.map(traitCard)) :
+      empty('Pick a character trait to practice this week — “Charitable”, “Patient”, “Disciplined” — then add tasks that live it out.')));
+  const past = Object.values(state.items).filter(x => x.kind === 'trait' && x.status !== 'active')
+    .sort((a, b) => (b.period || '').localeCompare(a.period || ''));
+  if (past.length) wrap.append(sec('Past weeks', null, list(past.slice(0, 30).map(tr => {
+    const s = C.traitSummary(state, tr.id);
+    return h('li', { class: 'row' },
+      h('div', { class: 'body' }, h('div', { class: 't' }, tr.title), h('div', { class: 'm' }, D.periodLabel('week', tr.period), s.counted ? ` · ${s.pct}% of tasks` : '')),
+      h('strong', { style: 'color:var(--trait);font-size:18px' }, tr.rating ? `${tr.rating}/5` : '—'));
+  }))));
+  return wrap;
+}
+
+function traitCard(tr) {
+  const t = today();
+  const tasks = C.children(state, tr.id).filter(k => k.kind === 'task' && (k.status === 'active' || (k.status === 'done' && k.period >= tr.period.slice(1))));
+  const s = C.traitSummary(state, tr.id);
+  return h('div', { class: 'card trait' },
+    h('div', { style: 'display:flex;align-items:flex-start;gap:8px' },
+      h('h3', { style: 'flex:1' }, tr.title),
+      h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + tr.title, onclick: () => openActions(tr) }, '⋯')),
+    h('p', { class: 'muted', style: 'margin:0 0 8px;font-size:14px' }, s.counted ? `${s.done} of ${s.counted} done so far · rate yourself 1–5 at week’s end` : 'Rate yourself 1–5 at the end of the week'),
+    list(tasks.map(k => taskRow(k, t, { hideChain: true }))),
+    h('div', { class: 'adds' }, h('button', { class: 'chip', type: 'button', onclick: () => openForm({ kind: 'task', level: 'day', parentId: tr.id }) }, '+ Task')));
+}
+
+// ----- Tasks -----
+function segmented(options, value, onPick) {
+  return h('div', { class: 'seg', role: 'group' }, options.map(([v, label]) =>
+    h('button', { type: 'button', 'aria-pressed': v === value ? 'true' : 'false', onclick: () => onPick(v) }, label)));
+}
+
+function viewTasks() {
+  const t = today();
+  const wrap = h('div');
+  wrap.append(promptBanner() || '');
+  wrap.append(segmented([['day', 'Daily'], ['week', 'Weekly'], ['quarter', 'Quarterly']], ui.tasksTab, v => { ui.tasksTab = v; setSetting('ui', ui); render(); }));
+  const lvl = ui.tasksTab;
+  const add = linkBtn('Add', () => openForm({ kind: 'task', level: lvl }));
+  if (lvl === 'day') {
+    const items = C.tasksForDay(state, t).filter(x => x.level === 'day').sort(sortTasks);
+    wrap.append(sec('Today', add, list(items.map(it => taskRow(it, t))) || empty('No tasks today.')));
+    const rules = Object.values(state.items).filter(x => x.kind === 'task' && x.level === 'day' && x.recur && x.status === 'active')
+      .sort((a, b) => a.title.localeCompare(b.title));
+    if (rules.length) wrap.append(sec('Repeating', null, list(rules.map(it => h('li', { class: 'row' },
+      h('div', { class: 'body' }, h('div', { class: 't' }, it.title),
+        h('div', { class: 'm' }, h('span', null, '↻ ', repeatLabel(it)), it.recurEnd && it.recurEnd.type === 'date' ? h('span', null, 'until ' + D.dayLabel(it.recurEnd.date, false)) : null,
+          it.recurEnd && it.recurEnd.type === 'parent' ? h('span', null, 'ends with parent') : null, chainTag(it))),
+      h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it) }, '⋯'))))));
+    const tomorrow = D.addDays(t, 1);
+    const planned = Object.values(state.items).filter(x => x.kind === 'task' && x.level === 'day' && !x.recur && x.period > t && x.status === 'active')
+      .sort((a, b) => a.period.localeCompare(b.period) || (taskTime(a) || '').localeCompare(taskTime(b) || ''));
+    if (planned.length) wrap.append(sec('Coming up', null, list(planned.map(it => h('li', { class: 'row' },
+      h('span', { class: 'time' }, it.period === tomorrow ? 'Tmrw' : D.dayLabel(it.period, false)),
+      h('div', { class: 'body' }, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, taskTime(it) ? D.hhmmLabel(taskTime(it)) : null, it.src ? h('span', { class: 'tag cal' }, 'Calendar') : null, chainTag(it))),
+      h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it) }, '⋯'))))));
+  } else {
+    const pk = D.periodKey(lvl, t);
+    const items = C.listFor(state, 'task', lvl, pk).sort(sortTasks);
+    wrap.append(sec(lvl === 'week' ? 'This week' : 'This quarter', add, list(items.map(it => taskRow(it, t))) || empty(lvl === 'week' ? 'No weekly tasks.' : 'No quarterly tasks — e.g. “Pay property tax”.')));
+  }
+  return wrap;
+}
+
+// ----- Gets -----
+function viewGets() {
+  const t = today();
+  const wrap = h('div');
+  wrap.append(promptBanner() || '');
+  wrap.append(segmented([['today', 'Today'], ['week', 'This week'], ['waiting', 'Waiting']], ui.getsTab, v => { ui.getsTab = v; setSetting('ui', ui); render(); }));
+  const lvl = ui.getsTab;
+  const pk = lvl === 'today' ? t : lvl === 'week' ? D.weekKey(t) : null;
+  let items = C.listFor(state, 'get', lvl, pk);
+  if (lvl === 'today') items = items.filter(g => g.status === 'active' || g.doneDay === t);
+  items.sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.waitUntil || '').localeCompare(b.waitUntil || '') || a.createdAt.localeCompare(b.createdAt));
+  const add = linkBtn('Add', () => openForm({ kind: 'get', level: lvl }));
+  const hint = { today: 'Nothing to get today.', week: 'Nothing on this week’s list. Add things to grab on your next store run.', waiting: 'Thinking about buying something? Put it on a timer — you’ll be asked if you still want it.' }[lvl];
+  wrap.append(sec({ today: 'Get today', week: 'Get this week', waiting: 'Waiting' }[lvl], add, list(items.map(getRow)) || empty(hint)));
+  return wrap;
+}
+
+// ----- Settings -----
+function viewSettings() {
+  const wrap = h('div');
+  const urlIn = h('input', { class: 'input', type: 'url', placeholder: 'https://script.google.com/macros/s/…/exec', value: conn ? conn.url : '', autocomplete: 'off', inputmode: 'url', id: 'scriptUrl' });
+  const err = h('p', { class: 'err', hidden: true });
+  const connectBtn = h('button', {
+    class: 'btn primary', type: 'button', onclick: async () => {
+      const url = urlIn.value.trim();
+      err.hidden = true;
+      if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { err.textContent = 'Paste the Web app URL from Apps Script (it starts with https://script.google.com/).'; err.hidden = false; return; }
+      connectBtn.disabled = true; connectBtn.textContent = 'Connecting…';
+      try {
+        const p = await S.pair(url);
+        conn = { url, secret: p.secret, sheetUrl: p.sheetUrl, sheetName: p.sheetName };
+        setSetting('conn', conn);
+        setSync('idle', 'Connected');
+        toast('Connected to ' + (p.sheetName || 'your sheet'));
+        render();
+        runSync();
+      } catch (e) {
+        err.textContent = /Failed to fetch|NetworkError|Load failed/.test(e.message) ? 'Couldn’t reach that URL. Check it’s the Web app URL and that access is set to “Anyone”.' : e.message;
+        err.hidden = false;
+      } finally { connectBtn.disabled = false; connectBtn.textContent = 'Connect'; }
+    },
+  }, 'Connect');
+
+  if (conn) {
+    wrap.append(sec('Google', null, h('div', { class: 'card' },
+      h('dl', { class: 'kv' },
+        h('dt', null, 'Sheet'), h('dd', null, conn.sheetUrl ? h('a', { href: conn.sheetUrl, target: '_blank', rel: 'noopener' }, conn.sheetName || 'Open sheet') : (conn.sheetName || 'Connected')),
+        h('dt', null, 'Status'), h('dd', null, sync.msg || 'Ready'),
+        h('dt', null, 'Last sync'), h('dd', null, sync.at ? D.timeLabel(sync.at) : '—'),
+        h('dt', null, 'Waiting'), h('dd', null, `${Object.keys(state.dirty).length} sheet cell(s), ${state.calOps.length} calendar change(s)`)),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn primary', type: 'button', onclick: () => runSync() }, 'Sync now'),
+        h('button', { class: 'btn', type: 'button', onclick: doRestore }, 'Restore from sheet'),
+        h('button', {
+          class: 'btn danger', type: 'button', onclick: async () => {
+            if (!await confirmSheet('Disconnect?', 'Your data stays on this phone. To reconnect this sheet later, run resetPairing in Apps Script first.', 'Disconnect', true)) return;
+            conn = null; setSetting('conn', null); setSync('off', ''); render();
+          },
+        }, 'Disconnect')))));
+  } else {
+    wrap.append(sec('Connect Google', null, h('div', { class: 'card' },
+      h('p', { style: 'margin-top:0' }, 'Paste the Web app URL from your sheet’s Apps Script (see the setup guide).'),
+      h('div', { class: 'field' }, h('label', { for: 'scriptUrl' }, 'Apps Script Web app URL'), urlIn),
+      err,
+      h('div', { class: 'btn-row' }, connectBtn))));
+  }
+  wrap.append(sec('Your data', null, h('div', { class: 'card' },
+    h('p', { style: 'margin-top:0' }, 'Everything is stored on this phone and backed up to a hidden tab in your sheet each sync.'),
+    h('div', { class: 'btn-row' },
+      h('button', {
+        class: 'btn', type: 'button', onclick: async () => {
+          try { await navigator.clipboard.writeText(JSON.stringify(state)); toast('Copied all data'); } catch { toast('Copy not allowed here'); }
+        },
+      }, 'Copy data (JSON)'),
+      h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
+  wrap.append(h('p', { class: 'hint' }, 'Goals · works offline · v1'));
+  return wrap;
+}
+
+async function doRestore() {
+  if (!await confirmSheet('Restore from sheet?', 'Replaces everything on this phone with the last backup saved in your sheet.', 'Restore', true)) return;
+  try {
+    const data = await S.restore(conn);
+    if (!data || !data.items) throw new Error('Backup is empty');
+    state = data;
+    state.sheet = { ...(data.sheet || {}), lastBackup: null };
+    C.closeThrough(state, now());
+    await save();
+    render();
+    toast('Restored');
+    maybeOpenReview();
+  } catch (e) { toast(e.message); }
+}
+
+async function eraseAll() {
+  const ok = await confirmSheet('Erase everything?', 'Deletes all goals, tasks, gets and history from this phone. Your Google Sheet is not changed.', 'Erase', true);
+  if (!ok) return;
+  state = C.newState(today());
+  await save();
+  render();
+  toast('Erased');
+}
+
+// ---------------- sheets (modals) ----------------
+let sheetResolve = null;
+function openSheet(title, body, onClose) {
+  $('#sheetTitle').textContent = title;
+  $('#sheetBody').replaceChildren(body);
+  $('#sheet').hidden = false;
+  openSheet.onClose = onClose || null;
+  setTimeout(() => { const f = $('#sheetBody').querySelector('input:not([type=checkbox]),select,textarea'); if (f && !f.disabled) f.focus({ preventScroll: true }); }, 60);
+}
+function closeSheet() {
+  if ($('#sheet').hidden) return;
+  $('#sheet').hidden = true;
+  $('#sheetBody').replaceChildren();
+  const cb = openSheet.onClose; openSheet.onClose = null;
+  if (sheetResolve) { const r = sheetResolve; sheetResolve = null; r(false); }
+  if (cb) cb();
+}
+
+function confirmSheet(title, message, okLabel = 'OK', danger = false) {
+  return new Promise(resolve => {
+    const body = h('div', null,
+      h('p', { style: 'margin-top:0' }, message),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn', type: 'button', onclick: () => closeSheet() }, 'Cancel'),
+        h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'button', onclick: () => { const r = sheetResolve; sheetResolve = null; closeSheet(); r(true); } }, okLabel)));
+    if (sheetResolve) sheetResolve(false);
+    openSheet(title, body);
+    sheetResolve = resolve;
+  });
+}
+
+function openMetric(it) {
+  const inp = h('input', { class: 'input', type: 'number', inputmode: 'decimal', step: 'any', id: 'mv' });
+  const err = h('p', { class: 'err', hidden: true });
+  const submit = () => {
+    try { C.checkOff(state, it.id, now(), inp.value); closeSheet(); commit(); }
+    catch (e) { err.textContent = e.message; err.hidden = false; }
+  };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+  openSheet(it.title, h('div', null,
+    h('div', { class: 'field' }, h('label', { for: 'mv' }, `${it.metric.label || 'Value'}${it.metric.unit ? ` (${it.metric.unit})` : ''}`), inp),
+    it.metric.target !== null && it.metric.target !== undefined && it.metric.target !== '' ? h('p', { class: 'hint' }, `Target: ${it.metric.target}`) : null,
+    err,
+    h('button', { class: 'btn primary block', type: 'button', onclick: submit }, 'Save & check off')));
+}
+
+function openCorrection(v, t) {
+  const inp = h('input', { class: 'input', type: 'number', inputmode: 'decimal', step: 'any', value: String(v.value), id: 'cv' });
+  const err = h('p', { class: 'err', hidden: true });
+  openSheet('Correct value', h('div', null,
+    h('p', { class: 'muted', style: 'margin-top:0' }, `${t.title} · ${D.dayLabel(v.day)}`),
+    h('div', { class: 'field' }, h('label', { for: 'cv' }, `${t.metric.label || 'Value'}${t.metric.unit ? ` (${t.metric.unit})` : ''}`), inp),
+    err,
+    h('button', {
+      class: 'btn primary block', type: 'button', onclick: () => {
+        try { C.correctMetric(state, v.recId, inp.value); closeSheet(); commit(); toast('Updated'); }
+        catch (e) { err.textContent = e.message; err.hidden = false; }
+      },
+    }, 'Save')));
+}
+
+// ----- item actions -----
+function openActions(it) {
+  const t = today();
+  const btns = [];
+  const done = it.kind === 'task' && it.recur ? C.isDoneOn(state, it, t) : it.status === 'done';
+  if (it.src) {
+    openSheet(it.title, h('div', null,
+      h('p', { style: 'margin-top:0' }, 'From your Google Calendar', it.time ? ` · ${D.hhmmLabel(it.time)}` : '', '. Move or delete it in Google Calendar and this task follows.')));
+    return;
+  }
+  if (it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openForm({ edit: it }); } }, 'Edit'));
+  if (done && (it.recur ? true : it.doneDay === t)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.uncheck(state, it.id, now())); } }, 'Undo check-off'));
+  if ((it.kind === 'goal') && it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: async () => { closeSheet(); if (await confirmSheet('Goal achieved?', `Mark “${it.title}” as done?`, 'Mark done')) act(() => C.checkOff(state, it.id, now())); } }, 'Mark goal done'));
+  if (it.kind === 'sub' && it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.checkOff(state, it.id, now())); } }, 'Mark sub-goal done'));
+  if (it.status === 'active' && it.kind !== 'trait') btns.push(h('button', {
+    class: 'btn block', type: 'button', onclick: async () => {
+      closeSheet();
+      const extra = (it.kind === 'goal' || it.kind === 'sub') ? ' Its sub-goals are dropped too; repeating tasks set to “end with parent” stop; other tasks become standalone.' : '';
+      if (await confirmSheet(it.recur ? 'Stop repeating?' : 'Drop?', `“${it.title}” will be recorded as dropped.${extra}`, it.recur ? 'Stop' : 'Drop', true)) act(() => C.dropItem(state, it.id, today()));
+    },
+  }, it.recur ? 'Stop repeating (drop)' : 'Drop'));
+  btns.push(h('button', {
+    class: 'btn block danger', type: 'button', onclick: async () => {
+      closeSheet();
+      const n = (it.kind === 'goal' || it.kind === 'sub' || it.kind === 'trait') ? C.descendants(state, it.id).length : 0;
+      const msg = `Deletes “${it.title}”${n ? ` and ${n} item${n === 1 ? '' : 's'} under it` : ''}, including history. Use this for mistakes — Drop keeps a record.${it.kind === 'goal' ? ' Its sheet tab is kept and marked “(deleted)”.' : ''}`;
+      if (await confirmSheet('Delete?', msg, 'Delete', true)) {
+        act(() => C.deleteItem(state, it.id));
+        if (it.kind === 'goal' && route().name === 'goal') location.hash = '#goals';
+      }
+    },
+  }, 'Delete'));
+  const info = [];
+  const ch = chain(it);
+  if (ch.length) info.push(h('p', { class: 'muted', style: 'margin:0 0 10px' }, ch.map(parentLabel).join(' › ')));
+  if (it.recur) info.push(h('p', { class: 'muted', style: 'margin:0 0 10px' }, '↻ ', repeatLabel(it)));
+  openSheet(`${kindName[it.kind]}: ${it.title}`, h('div', null, info, h('div', { style: 'display:grid;gap:8px' }, btns)));
+}
+
+// ----- add / edit form -----
+function openForm(opts = {}) {
+  const editing = opts.edit || null;
+  let kind = editing ? editing.kind : (opts.kind || defaultKindForRoute());
+  let level = editing ? editing.level : (opts.level || C.LEVEL_OF_KIND[kind][0]);
+  const f = {
+    title: editing ? editing.title : '',
+    parentId: editing ? editing.parentId : (opts.parentId || null),
+    recurMode: editing && editing.recur ? (editing.recur.type === 'weekdays' ? 'days' : editing.recur.type === 'everyN' ? 'n' : 'on') : 'none',
+    days: editing && editing.recur && editing.recur.days ? [...editing.recur.days] : [D.weekday(today())],
+    n: editing && editing.recur && editing.recur.n ? editing.recur.n : 2,
+    endType: editing && editing.recurEnd ? editing.recurEnd.type : 'never',
+    endDate: editing && editing.recurEnd && editing.recurEnd.date ? editing.recurEnd.date : D.addDays(today(), 30),
+    sched: editing ? !!editing.sched : false,
+    sDate: editing && editing.sched ? editing.sched.date : today(),
+    sTime: editing && editing.sched ? editing.sched.time : '09:00',
+    sDur: editing && editing.sched ? editing.sched.dur : 30,
+    metric: editing ? !!editing.metric : false,
+    mLabel: editing && editing.metric ? editing.metric.label : '',
+    mUnit: editing && editing.metric ? editing.metric.unit : '',
+    mTarget: editing && editing.metric && editing.metric.target !== null && editing.metric.target !== undefined ? String(editing.metric.target) : '',
+    wait: 14, waitCustom: '',
+  };
+  // parent must be compatible with initial kind/level
+  if (f.parentId && !editing && !C.validParent(state, kind, level, f.parentId)) {
+    const p = state.items[f.parentId];
+    if (p && kind === 'task') {
+      for (const l of ['day', 'week', 'quarter']) if (C.validParent(state, 'task', l, f.parentId)) { level = l; break; }
+    }
+  }
+  const body = h('div');
+  const err = h('p', { class: 'err', hidden: true });
+
+  const draw = () => {
+    const titleIn = h('input', { class: 'input', id: 'fTitle', value: f.title, maxlength: 200, autocomplete: 'off', placeholder: placeholderFor(kind), oninput: e => { f.title = e.target.value; } });
+    titleIn.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+    const parts = [];
+    if (!editing) parts.push(segmented([['task', 'Task'], ['get', 'Get'], ['goal', 'Goal'], ['sub', 'Sub-goal'], ['trait', 'Trait']], kind, v => {
+      kind = v; level = C.LEVEL_OF_KIND[v][0]; if (!C.validParent(state, kind, level, f.parentId)) f.parentId = null;
+      if (kind === 'sub' && !f.parentId) { const ps = C.allowedParents(state, 'sub', level); f.parentId = ps[0] ? ps[0].id : null; }
+      draw();
+    }));
+    parts.push(h('div', { class: 'field' }, h('label', { for: 'fTitle' }, 'Title'), titleIn));
+
+    if (kind === 'task') {
+      parts.push(h('div', { class: 'field' }, h('span', { class: 'lab' }, 'When'),
+        editing ? h('p', { style: 'margin:0' }, levelName[level]) :
+          segmented([['day', 'Daily'], ['week', 'Weekly'], ['quarter', 'Quarterly']], level, v => {
+            level = v; if (!C.validParent(state, kind, level, f.parentId)) f.parentId = null;
+            if (f.recurMode !== 'none') f.recurMode = v === 'day' ? 'days' : 'on';
+            draw();
+          })));
+      parts.push(parentField());
+      parts.push(repeatFields());
+      parts.push(schedFields());
+      parts.push(metricFields());
+    } else if (kind === 'sub') {
+      parts.push(h('div', { class: 'field' }, h('span', { class: 'lab' }, 'Level'),
+        editing ? h('p', { style: 'margin:0' }, levelName[level]) :
+          segmented([['quarter', 'Quarterly'], ['week', 'Weekly']], level, v => {
+            level = v; if (!C.validParent(state, kind, level, f.parentId)) { const ps = C.allowedParents(state, 'sub', level); f.parentId = ps[0] ? ps[0].id : null; }
+            draw();
+          })));
+      parts.push(parentField(true));
+      parts.push(h('p', { class: 'hint' }, 'Sub-goals roll over each period until you check them off or drop them.'));
+    } else if (kind === 'get' && !editing) {
+      parts.push(h('div', { class: 'field' }, h('span', { class: 'lab' }, 'List'),
+        segmented([['today', 'Today'], ['week', 'This week'], ['waiting', 'Wait…']], level, v => { level = v; draw(); })));
+      if (level === 'waiting') {
+        const opts2 = [[3, '3 days'], [7, '1 week'], [14, '2 weeks'], [30, '1 month']];
+        parts.push(h('div', { class: 'field' }, h('span', { class: 'lab' }, 'Ask me again in'),
+          h('div', { class: 'adds' }, opts2.map(([d, l]) => h('button', { class: 'chip', type: 'button', 'aria-pressed': f.wait === d && !f.waitCustom ? 'true' : 'false', onclick: () => { f.wait = d; f.waitCustom = ''; draw(); } }, l))),
+          h('div', { class: 'inline' }, h('input', { class: 'input', type: 'number', min: 1, max: 730, inputmode: 'numeric', placeholder: 'Custom days', value: f.waitCustom, oninput: e => { f.waitCustom = e.target.value; } }), h('span', { class: 'muted' }, 'days'))));
+      }
+    } else if (kind === 'goal' && !editing) {
+      parts.push(h('p', { class: 'hint' }, 'A yearly goal. Break it into quarterly and weekly sub-goals and daily tasks.'));
+    } else if (kind === 'trait' && !editing) {
+      parts.push(h('p', { class: 'hint' }, 'A character trait for this week. You’ll rate yourself 1–5 when the week ends.'));
+    }
+    parts.push(err);
+    parts.push(h('button', { class: 'btn primary block', type: 'button', onclick: submit }, editing ? 'Save' : 'Add'));
+    body.replaceChildren(...parts);
+    $('#sheetTitle').textContent = editing ? `Edit ${kindName[kind].toLowerCase()}` : 'Add';
+  };
+
+  const parentField = (required = false) => {
+    const ps = C.allowedParents(state, kind, level);
+    if (editing && editing.parentId && !ps.some(p => p.id === editing.parentId) && state.items[editing.parentId]) ps.unshift(state.items[editing.parentId]);
+    const sel = h('select', { class: 'input', id: 'fParent', onchange: e => { f.parentId = e.target.value || null; if (!f.parentId && f.endType === 'parent') f.endType = 'never'; draw(); } },
+      required ? null : h('option', { value: '' }, 'None (standalone)'),
+      ps.map(p => h('option', { value: p.id, selected: p.id === f.parentId ? true : null }, parentLabel(p))));
+    if (required && !ps.length) return h('div', { class: 'field' }, h('p', { class: 'err' }, level === 'quarter' ? 'Add a yearly goal first.' : 'Add a goal or quarterly sub-goal first.'));
+    if (required && !f.parentId && ps[0]) f.parentId = ps[0].id;
+    return h('div', { class: 'field' }, h('label', { for: 'fParent' }, required ? 'Part of' : 'Link to'), sel,
+      !required && kind === 'task' ? h('p', { class: 'hint' }, level === 'quarter' ? 'Quarterly tasks can link to a yearly goal.' : 'Link to a goal, sub-goal, or this week’s trait — or leave standalone.') : null);
+  };
+
+  const repeatFields = () => {
+    const wrap = h('div', { class: 'field' }, h('span', { class: 'lab' }, 'Repeat'));
+    if (level === 'day') {
+      wrap.append(segmented([['none', 'No'], ['days', 'Days of week'], ['n', 'Every N days']], f.recurMode, v => { f.recurMode = v; draw(); }));
+      if (f.recurMode === 'days') wrap.append(h('div', { class: 'days', style: 'margin-top:8px' }, DOWS.map((d, i) => h('button', {
+        class: 'chip', type: 'button', 'aria-pressed': f.days.includes(i) ? 'true' : 'false',
+        onclick: () => { f.days = f.days.includes(i) ? f.days.filter(x => x !== i) : [...f.days, i]; draw(); },
+      }, d.slice(0, 2)))));
+      if (f.recurMode === 'n') wrap.append(h('div', { class: 'inline', style: 'margin-top:8px' }, h('span', null, 'Every'),
+        h('input', { class: 'input', type: 'number', min: 1, max: 365, inputmode: 'numeric', value: f.n, oninput: e => { f.n = +e.target.value; }, style: 'max-width:100px' }), h('span', null, 'days')));
+    } else {
+      wrap.append(h('label', { class: 'switch' }, h('span', null, level === 'week' ? 'Every week' : 'Every quarter'),
+        h('input', { type: 'checkbox', checked: f.recurMode !== 'none' ? true : null, onchange: e => { f.recurMode = e.target.checked ? 'on' : 'none'; draw(); } })));
+    }
+    if (f.recurMode !== 'none') {
+      const ends = [['never', 'Never'], ['date', 'On a date']];
+      if (f.parentId) ends.unshift(['parent', 'With parent']);
+      if (!ends.some(e => e[0] === f.endType)) f.endType = 'never';
+      wrap.append(h('div', { style: 'margin-top:10px' }, h('span', { class: 'lab' }, 'Repeat ends'), segmented(ends, f.endType, v => { f.endType = v; draw(); })));
+      if (f.endType === 'date') wrap.append(h('input', { class: 'input', type: 'date', value: f.endDate, min: today(), oninput: e => { f.endDate = e.target.value; }, style: 'margin-top:8px' }));
+      if (f.endType === 'parent') wrap.append(h('p', { class: 'hint' }, 'Stops when the goal, sub-goal or trait it’s linked to is done, dropped, or (for traits) the week ends.'));
+    }
+    return wrap;
+  };
+
+  const schedFields = () => {
+    const wrap = h('div', { class: 'field' });
+    wrap.append(h('label', { class: 'switch' }, h('span', { class: 'lab', style: 'margin:0' }, 'Schedule on calendar'),
+      h('input', { type: 'checkbox', checked: f.sched ? true : null, onchange: e => { f.sched = e.target.checked; draw(); } })));
+    if (f.sched) {
+      const durs = [[15, '15 min'], [30, '30 min'], [45, '45 min'], [60, '1 hr'], [90, '1.5 hr'], [120, '2 hr'], [180, '3 hr']];
+      wrap.append(h('div', { class: 'inline' },
+        h('input', { class: 'input', type: 'date', value: f.sDate, min: today(), oninput: e => { f.sDate = e.target.value; }, 'aria-label': f.recurMode !== 'none' ? 'Starting' : 'Date' }),
+        h('input', { class: 'input', type: 'time', value: f.sTime, oninput: e => { f.sTime = e.target.value; }, 'aria-label': 'Time' }),
+        h('select', { class: 'input', 'aria-label': 'Length', onchange: e => { f.sDur = +e.target.value; } }, durs.map(([v, l]) => h('option', { value: v, selected: v === f.sDur ? true : null }, l)))));
+      wrap.append(h('p', { class: 'hint' }, f.recurMode !== 'none' ? 'Adds a repeating event to your “Goals” calendar, starting on this date.' : 'Adds an event to your “Goals” calendar.'));
+    }
+    return wrap;
+  };
+
+  const metricFields = () => {
+    const wrap = h('div', { class: 'field' });
+    wrap.append(h('label', { class: 'switch' }, h('span', { class: 'lab', style: 'margin:0' }, 'Record a number when done'),
+      h('input', { type: 'checkbox', checked: f.metric ? true : null, onchange: e => { f.metric = e.target.checked; draw(); } })));
+    if (f.metric) wrap.append(h('div', { class: 'inline' },
+      h('input', { class: 'input', placeholder: 'What (e.g. Weight)', value: f.mLabel, oninput: e => { f.mLabel = e.target.value; }, 'aria-label': 'Metric name' }),
+      h('input', { class: 'input', placeholder: 'Unit (lb)', value: f.mUnit, oninput: e => { f.mUnit = e.target.value; }, 'aria-label': 'Unit', style: 'max-width:110px' }),
+      h('input', { class: 'input', type: 'number', step: 'any', inputmode: 'decimal', placeholder: 'Target (optional)', value: f.mTarget, oninput: e => { f.mTarget = e.target.value; }, 'aria-label': 'Target' })));
+    return wrap;
+  };
+
+  const submit = () => {
+    err.hidden = true;
+    try {
+      if (!f.title.trim()) throw new Error('Give it a title');
+      let recur = null, recurEnd = null, sched = null, metric = null;
+      if (kind === 'task') {
+        if (f.recurMode !== 'none') {
+          if (level === 'day' && f.recurMode === 'days') { if (!f.days.length) throw new Error('Pick at least one day'); recur = { type: 'weekdays', days: [...f.days].sort() }; }
+          else if (level === 'day' && f.recurMode === 'n') { if (!(f.n >= 1)) throw new Error('Enter how many days'); recur = { type: 'everyN', n: f.n | 0, anchor: editing && editing.recur && editing.recur.anchor ? editing.recur.anchor : (f.sched ? f.sDate : today()) }; }
+          else if (level === 'week') recur = { type: 'weekly' };
+          else if (level === 'quarter') recur = { type: 'quarterly' };
+          recurEnd = { type: f.endType, date: f.endType === 'date' ? f.endDate : undefined };
+          if (f.endType === 'date' && (!f.endDate || f.endDate < today())) throw new Error('Pick an end date from today on');
+        }
+        if (f.sched) {
+          if (!f.sDate || !f.sTime) throw new Error('Pick a date and time');
+          if (f.sDate < today() && !(editing && editing.sched && editing.sched.date === f.sDate)) throw new Error('Pick today or a later date');
+          sched = { date: f.sDate, time: f.sTime, dur: f.sDur };
+        }
+        if (f.metric) metric = { label: f.mLabel.trim() || 'Value', unit: f.mUnit.trim(), target: f.mTarget === '' ? null : +f.mTarget };
+      }
+      if (editing) {
+        const ch = { title: f.title };
+        if (kind === 'task' || kind === 'sub') ch.parentId = f.parentId || null;
+        if (kind === 'task') { ch.recur = recur; ch.recurEnd = recurEnd; ch.sched = sched; ch.metric = metric; }
+        C.editItem(state, editing.id, ch);
+      } else {
+        const fields = { kind, level, title: f.title, parentId: (kind === 'task' || kind === 'sub') ? f.parentId : null, recur, recurEnd, sched, metric };
+        if (kind === 'get' && level === 'waiting') {
+          const days = f.waitCustom ? +f.waitCustom : f.wait;
+          if (!(days >= 1)) throw new Error('How many days should it wait?');
+          fields.waitUntil = D.addDays(today(), days | 0);
+        }
+        C.createItem(state, fields, now());
+      }
+      closeSheet();
+      commit();
+      toast(editing ? 'Saved' : 'Added');
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+  };
+
+  openSheet(editing ? 'Edit' : 'Add', body);
+  draw();
+}
+
+function placeholderFor(kind) {
+  return { task: 'e.g. 15-minute run', get: 'e.g. New pillow', goal: 'e.g. Lose 20 lb', sub: 'e.g. Run a 7-minute mile', trait: 'e.g. Charitable' }[kind];
+}
+
+function defaultKindForRoute() {
+  const r = route().name;
+  if (r === 'goals' || r === 'goal') return 'goal';
+  if (r === 'traits') return 'trait';
+  if (r === 'gets') return 'get';
+  return 'task';
+}
+
+// ---------------- review ----------------
+const TYPE_ORDER = { task: 0, get: 1, trait: 2, goal: 3, wait: 4 };
+
+function openReview() {
+  reviewDeferredOn = null;
+  const body = h('div');
+  const pending = { waitFor: null };
+  const draw = () => {
+    const ps = state.prompts.filter(p => state.items[p.itemId])
+      .sort((a, b) => (a.day || '').localeCompare(b.day || '') || TYPE_ORDER[a.type] - TYPE_ORDER[b.type]);
+    if (!ps.length) { closeSheet(); toast('All caught up'); return; }
+    const parts = [h('p', { class: 'muted', style: 'margin-top:0' }, 'Unfinished repeating and calendar tasks were recorded as not done. Decide what happens to the rest.')];
+    let lastGroup = null;
+    for (const p of ps) {
+      const it = state.items[p.itemId];
+      const group = groupLabel(p, it);
+      if (group !== lastGroup) { parts.push(h('h3', { style: 'font-size:14px;color:var(--muted);margin:16px 0 8px' }, group)); lastGroup = group; }
+      parts.push(promptCard(p, it, pending, draw));
+    }
+    parts.push(h('button', { class: 'btn block', type: 'button', style: 'margin-top:8px', onclick: () => { reviewDeferredOn = today(); closeSheet(); } }, 'Finish later'));
+    body.replaceChildren(...parts);
+  };
+  openSheet('Review', body, () => render());
+  draw();
+}
+
+function pkLevel(pk) {
+  if (!pk) return 'day';
+  if (pk.startsWith('W')) return 'week';
+  if (/-Q\d$/.test(pk)) return 'quarter';
+  if (/^\d{4}$/.test(pk)) return 'year';
+  return 'day';
+}
+
+function groupLabel(p, it) {
+  if (p.type === 'wait') return 'Still want these?';
+  if (p.type === 'trait') return 'Rate your week';
+  if (p.type === 'goal') return `End of ${p.pk}`;
+  return `Unfinished · ${D.periodLabel(pkLevel(p.pk), p.pk || p.day)}`;
+}
+
+function promptCard(p, it, pending, redraw) {
+  const choose = (choice, days = null) => {
+    try { C.resolvePrompt(state, p.id, choice, now(), days); save(); scheduleSync(); pending.waitFor = null; redraw(); }
+    catch (e) { toast(e.message); }
+  };
+  const meta = [];
+  const ch = chain(it);
+  if (ch.length) meta.push(ch.map(x => x.title).join(' › '));
+  if (it.carried) meta.push(`carried ${it.carried}×`);
+  if (p.type === 'trait') {
+    const s = C.traitSummary(state, it.id);
+    return h('div', { class: 'rv' },
+      h('div', { class: 'rt' }, `How ${it.title.toLowerCase()} were you this week?`),
+      h('div', { class: 'rm' }, D.periodLabel('week', p.pk), s.counted ? ` · ${s.done} of ${s.counted} tasks done` : ''),
+      s.recs.length ? h('ul', null, s.recs.map(r => h('li', null, C.recordLine(r), ` (${D.dayLabel(r.day)})`))) : null,
+      h('div', { class: 'rate' }, [1, 2, 3, 4, 5].map(n => h('button', { class: 'chip', type: 'button', 'aria-label': `Rate ${n} of 5`, onclick: () => choose(String(n)) }, String(n)))));
+  }
+  if (p.type === 'goal') {
+    const prog = C.goalProgress(state, it.id, p.pk);
+    return h('div', { class: 'rv' },
+      h('div', { class: 'rt' }, it.title),
+      h('div', { class: 'rm' }, `${prog.pct}% in ${p.pk}. Keep it for ${+p.pk + 1}?`),
+      h('div', { class: 'choices' }, h('button', { class: 'chip', type: 'button', onclick: () => choose('keep') }, 'Keep'), h('button', { class: 'chip', type: 'button', onclick: () => choose('drop') }, 'Drop')));
+  }
+  if (p.type === 'wait') meta.unshift(`waiting since ${D.dayLabel(it.waitedSince || it.createdDay, false)}`);
+  const choices = C.promptChoices(state, p);
+  const card = h('div', { class: 'rv' },
+    h('div', { class: 'rt' }, p.type === 'wait' ? `Still want ${it.title}?` : it.title),
+    meta.length ? h('div', { class: 'rm' }, meta.join(' · ')) : null,
+    h('div', { class: 'choices' }, choices.map(([v, l]) => h('button', {
+      class: 'chip', type: 'button', 'aria-pressed': pending.waitFor === p.id && v === 'waiting' ? 'true' : 'false',
+      onclick: () => { if (v === 'waiting') { pending.waitFor = pending.waitFor === p.id ? null : p.id; redraw(); } else choose(v); },
+    }, l))));
+  if (pending.waitFor === p.id) {
+    card.append(h('div', { class: 'choices' }, [[3, '3 days'], [7, '1 week'], [14, '2 weeks'], [30, '1 month']].map(([d, l]) =>
+      h('button', { class: 'chip', type: 'button', onclick: () => choose('waiting', d) }, l))));
+  }
+  return card;
+}
+
+function maybeOpenReview() {
+  if (state.prompts.length && reviewDeferredOn !== today() && $('#sheet').hidden) openReview();
+}
+
+// ---------------- lifecycle ----------------
+function tick() {
+  const t = today();
+  if (t !== lastDay) {
+    lastDay = t;
+    C.closeThrough(state, now());
+    save();
+    render();
+    maybeOpenReview();
+    scheduleSync(500);
+  }
+}
+
+async function boot() {
+  state = await loadState();
+  if (!state || !state.items) state = C.newState(today());
+  if (!state.calOps) state.calOps = [];
+  if (!state.dirty) state.dirty = {};
+  if (!state.prompts) state.prompts = [];
+  requestPersistence();
+  setSync(conn ? 'idle' : 'off', '');
+  lastDay = null;
+  tick();
+  if (conn) scheduleSync(300);
+}
+
+document.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+window.addEventListener('hashchange', () => { closeSheet(); render(); window.scrollTo(0, 0); });
+window.addEventListener('online', () => scheduleSync(500));
+window.addEventListener('offline', () => setSync('offline', 'Offline — will sync later'));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state) { tick(); scheduleSync(800); } });
+window.addEventListener('scroll', () => $('.top').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
+setInterval(() => { if (state) tick(); }, 30000);
+$('#fab').addEventListener('click', () => {
+  const r = route();
+  if (r.name === 'goal') { openForm({ kind: 'sub', level: 'quarter', parentId: r.id }); return; }
+  if (r.name === 'tasks') { openForm({ kind: 'task', level: ui.tasksTab }); return; }
+  if (r.name === 'gets') { openForm({ kind: 'get', level: ui.getsTab }); return; }
+  openForm({});
+});
+$('#settingsBtn').addEventListener('click', () => { location.hash = '#settings'; });
+$('#syncBtn').addEventListener('click', () => { if (conn) { toast(sync.msg || 'Syncing'); runSync(); } else location.hash = '#settings'; });
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => { });
+}
+
+boot();
