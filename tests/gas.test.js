@@ -27,7 +27,11 @@ test('unpaired callers are refused; wrong secret refused', async () => {
   const p = g.post({ ops: [{ op: 'pair' }] });
   assert.ok(p.results[0].data.secret);
   assert.equal(g.post({ secret: 'nope', ops: [{ op: 'info' }] }).error, 'unauthorized');
-  assert.equal(g.post({ ops: [{ op: 'pair' }] }).error, 'unauthorized'); // already paired
+  const again = g.post({ ops: [{ op: 'pair' }] }); // already paired: refused, no secret leaked
+  assert.equal(again.results[0].ok, false);
+  assert.equal(again.results[0].error, 'already paired');
+  assert.equal(again.results[0].data, undefined);
+  assert.equal(g.post({ ops: [{ op: 'pair' }, { op: 'info' }] }).error, 'unauthorized'); // pair can't smuggle other ops
 });
 
 test('end to end against real script: goal tree sheet with banners, date rows, traits, tasks, gets, backup', async () => {

@@ -26,9 +26,10 @@ function doPost(e) {
   try {
     const ops = body.ops || [];
     const secret = PROPS.getProperty('secret');
+    const isPair = ops.length === 1 && ops[0].op === 'pair';
     if (!secret) {
-      if (!(ops.length === 1 && ops[0].op === 'pair')) return json({ ok: false, error: 'not paired' });
-    } else if (body.secret !== secret) {
+      if (!isPair) return json({ ok: false, error: 'not paired' });
+    } else if (!isPair && body.secret !== secret) {
       return json({ ok: false, error: 'unauthorized' });
     }
     const results = ops.map(o => {

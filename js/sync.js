@@ -24,10 +24,11 @@ export async function httpTransport(url, secret, ops) {
 }
 
 export async function pair(url, transport = httpTransport) {
-  const [res] = await transport(url, null, [{ op: 'pair' }]);
-  if (!res.ok) throw new Error(res.error === 'already paired'
-    ? 'This sheet is already connected to another phone. In the sheet: Extensions → Apps Script → run resetPairing, then try again.'
-    : res.error);
+  const MSG = 'This sheet is already paired. In the sheet: Extensions → Apps Script → pick resetPairing → Run, then tap Connect again.';
+  let res;
+  try { [res] = await transport(url, null, [{ op: 'pair' }]); }
+  catch (e) { throw /unauthorized/.test(e.message) ? new Error(MSG) : e; }
+  if (!res.ok) throw new Error(res.error === 'already paired' ? MSG : res.error);
   return res.data; // {secret, sheetUrl, sheetName}
 }
 
