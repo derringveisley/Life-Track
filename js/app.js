@@ -557,7 +557,7 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Goals · works offline · v1'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v1'));
   return wrap;
 }
 

@@ -1,6 +1,6 @@
 {
-  "name": "Goals",
-  "short_name": "Goals",
+  "name": "Life Track",
+  "short_name": "Life Track",
   "description": "Goals, traits, tasks and gets — on your phone, recorded to your Google Sheet.",
   "start_url": "./#today",
   "scope": "./",

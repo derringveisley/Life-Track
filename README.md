@@ -1,4 +1,4 @@
-# Goals
+# Life Track
 
 A Home Screen web app for **Goals · Traits · Tasks · Gets**. Works offline, keeps data on
 your phone, records everything to your own Google Sheet, and syncs with your Google Calendar

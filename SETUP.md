@@ -1,4 +1,4 @@
-# Setting up Goals
+# Setting up Life Track
 
 About 15 minutes, once. A computer makes steps 2 and 3 easier, but a phone works.
 
@@ -30,7 +30,7 @@ with a secret, and every other caller is refused.
 ## 3. Install the app on your iPhone
 1. Open the app link in **Safari**.
 2. Tap **Share → Add to Home Screen → Add**.
-3. Open **Goals** from your Home Screen. Always use this icon, not Safari: the Home Screen
+3. Open **Life Track** from your Home Screen. Always use this icon, not Safari: the Home Screen
    app keeps its own data.
 4. Tap the **gear icon → paste the Web app URL → Connect**.
 

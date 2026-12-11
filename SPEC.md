@@ -1,4 +1,4 @@
-# Goal Tracker — Specification
+# Life Track — Specification
 
 Standalone Home Screen web app (PWA). Hosted on GitHub Pages. Works offline.
 Data lives on the device (IndexedDB). Each person signs into their own Google
