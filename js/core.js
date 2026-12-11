@@ -87,6 +87,7 @@ export function validParent(state, kind, level, parentId) {
 export function isDueOn(it, day) {
   if (!it.recur || it.level !== 'day') return false;
   if (day < it.createdDay) return false;
+  if (it.startDay && day < it.startDay) return false;             // created to start on a later day
   if (it.sched && it.sched.date && day < it.sched.date) return false; // scheduled to start later
   if (it.endedDay && day >= it.endedDay) return false;
   if (it.recurEnd && it.recurEnd.type === 'date' && it.recurEnd.date && day > it.recurEnd.date) return false;
@@ -104,7 +105,7 @@ export function isDueInPeriod(it, pk) {
   if (!it.recur || it.level === 'day') return false;
   const level = it.level;
   const start = periodKeyStart(level, pk);
-  if (pk < periodKey(level, it.createdDay)) return false;          // before it existed
+  if (pk < periodKey(level, it.startDay || it.createdDay)) return false; // before it existed / started
   if (it.endedDay && it.endedDay <= periodEnd(level, pk)) return false; // ended (dropped/parent closed) during or before this period
   if (it.recurEnd && it.recurEnd.type === 'date' && it.recurEnd.date && it.recurEnd.date < start) return false;
   return true;
@@ -197,6 +198,7 @@ export function createItem(state, fields, now = new Date()) {
     endTime: fields.endTime || null,
     waitUntil: fields.waitUntil || null,
     note: fields.note || '',
+    startDay: fields.recur && fields.startDay && fields.startDay > today ? fields.startDay : null,
   };
   if (!it.title) throw new Error('Title is required');
   if (!LEVEL_OF_KIND[it.kind] || !LEVEL_OF_KIND[it.kind].includes(it.level)) throw new Error('Invalid level');
@@ -222,6 +224,7 @@ export function createItem(state, fields, now = new Date()) {
     else it.period = null;
   } else if (!it.recur) {
     const lvl = it.kind === 'goal' ? 'year' : (it.level === 'today' ? 'day' : it.level);
+    if (fields.period && fields.period < periodKey(lvl, today)) throw new Error('Pick today or a later date');
     it.period = fields.period || periodKey(lvl, today);
   } else {
     it.period = null;
@@ -324,6 +327,104 @@ export function listFor(state, kind, level, pk) {
     if (it.period !== pk) return false;
     return it.status === 'active' || it.status === 'done';
   });
+}
+
+// ---------- planning weekly/quarterly items onto a day ----------
+// A plan is a reminder: the item shows on that day; checking it off there completes the item itself.
+
+export const isPlannable = it => (it.kind === 'task' || it.kind === 'sub') && (it.level === 'week' || it.level === 'quarter') && !it.src;
+
+// Why `it` can't be planned on `day` (null = it can). For recurring tasks, pk = that period's instance.
+function planProblem(state, it, day, today) {
+  if (!it || !isPlannable(it)) return 'Only weekly and quarterly tasks and sub-goals can be planned onto a day';
+  if (!day || day < today) return 'Pick today or a later day';
+  if (it.status !== 'active') return 'This item is no longer open';
+  const pk = periodKey(it.level, day);
+  if (it.kind === 'task' && it.recur) {
+    if (!isDueInPeriod(it, pk)) return 'Not due then';
+    if (instanceRecord(state, it, pk)) return 'Already done for that period';
+    return null;
+  }
+  if (it.kind === 'sub') return pk >= it.period ? null : 'That day is before this sub-goal’s period';
+  return pk === it.period ? null : `Pick a day in ${periodLabel(it.level, it.period)}`;
+}
+
+export function canPlan(state, it, day, today) { return !planProblem(state, it, day, today); }
+
+// Items that could be planned onto `day` (weekly first, then quarterly).
+export function planCandidates(state, day, today) {
+  const rank = it => (it.level === 'week' ? 0 : 2) + (it.kind === 'task' ? 0 : 1);
+  return Object.values(state.items)
+    .filter(it => isPlannable(it) && canPlan(state, it, day, today) && !(it.plan && it.plan.day === day))
+    .sort((a, b) => rank(a) - rank(b) || a.createdAt.localeCompare(b.createdAt));
+}
+
+export function planItem(state, id, day, now = new Date()) {
+  const it = state.items[id];
+  const today = dayKey(now);
+  const why = planProblem(state, it, day, today);
+  if (why) throw new Error(why);
+  it.plan = { day };
+  if (it.kind === 'task' && it.recur) it.plan.pk = periodKey(it.level, day);
+  return it;
+}
+
+export function unplanItem(state, id) {
+  const it = state.items[id];
+  if (it) delete it.plan;
+}
+
+// Items planned onto `day`: open ones, plus ones completed that day.
+export function plannedFor(state, day) {
+  return Object.values(state.items).filter(it => {
+    if (!it.plan || it.plan.day !== day || !isPlannable(it)) return false;
+    if (it.kind === 'task' && it.recur) {
+      const rec = it.plan.pk ? instanceRecord(state, it, it.plan.pk) : null;
+      if (rec) return rec.status === 'done' && rec.day === day;
+      return it.status === 'active';
+    }
+    if (it.status === 'active') return true;
+    return it.status === 'done' && it.doneDay === day;
+  });
+}
+
+// Move a one-off daily task: to another day (`toDay`), or to this week's list with no set day ('week').
+export function moveTask(state, id, dest, now = new Date()) {
+  const it = state.items[id];
+  const today = dayKey(now);
+  if (!it || it.kind !== 'task' || it.level !== 'day' || it.recur || it.src) throw new Error('Only one-off daily tasks can be moved');
+  if (it.status !== 'active' || it.period < today) throw new Error('This task is closed');
+  const from = it.period;
+  let label;
+  if (dest === 'week') {
+    if (periodKey('week', from) !== periodKey('week', today)) throw new Error('Only this week’s tasks can move to this week');
+    it.level = 'week';
+    it.period = periodKey('week', today);
+    const par = parent(state, it);
+    if (par && (par.status !== 'active' || !validParent(state, 'task', 'week', par.id))) it.parentId = null;
+    label = 'This week';
+  } else {
+    if (!dest || dest <= today) throw new Error('Pick a later day');
+    it.period = dest;
+    label = periodLabel('day', dest);
+  }
+  if (it.sched) {
+    if (dest === 'week') {
+      if (it.calEventId) queueCal(state, { op: 'delete', itemId: it.id, eventId: it.calEventId });
+      it.sched = null; it.calEventId = null;
+    } else {
+      it.sched = { ...it.sched, date: dest };
+      queueCal(state, { op: 'upsert', itemId: it.id });
+    }
+  }
+  if (from === today) addRecord(state, it, { status: 'moved', day: today, pk: from, movedTo: label });
+  return it;
+}
+
+// Everything recorded on a day (for looking back).
+export function recordsOn(state, day) {
+  return Object.values(state.records).filter(r => r.day === day)
+    .sort((a, b) => ((a.at || '~') + a.id).localeCompare((b.at || '~') + b.id));
 }
 
 // ---------- check off ----------
@@ -613,6 +714,7 @@ export function resolvePrompt(state, promptId, choice, now = new Date(), waitDay
         movedTo: choice === 'waiting' ? `Waiting until ${addDays(today, waitDays)}` : DEST_LABEL[choice],
       });
       // move
+      delete it.plan;
       if (it.kind === 'task') {
         it.level = choice === 'today' ? 'day' : choice;
         it.period = periodKey(it.level, today);

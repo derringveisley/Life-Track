@@ -7,6 +7,8 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
 let ui = getSetting('ui', { tasksTab: 'day', getsTab: 'today' });
+if (!ui.schedLevel) ui.schedLevel = 'day';
+let viewDay = null;                      // day shown on Schedule (null = today)
 let sync = { status: conn ? 'idle' : 'off', msg: '', at: null, busy: false };
 let reviewDeferredOn = null;             // day the user tapped "Later"
 let lastDay = null;
@@ -150,7 +152,8 @@ function taskRow(it, day = today(), opts = {}) {
   if (it.src) meta.push(h('span', { class: 'tag cal' }, 'Calendar'));
   if (it.recur) meta.push(h('span', null, '↻ ', repeatLabel(it)));
   if (it.metric && !done) meta.push(h('span', null, '# ', it.metric.label || 'value', it.metric.unit ? ` (${it.metric.unit})` : ''));
-  if (it.level !== 'day' && it.sched && opts.context === 'today') meta.push(h('span', null, levelName[it.level] + ' task'));
+  if (it.level !== 'day' && opts.context === 'today' && (it.sched || opts.plannedHere || isPlannedOn(it, day))) meta.push(h('span', null, levelName[it.level] + ' task'));
+  if (opts.planTag && it.plan && it.plan.day >= today() && !done) meta.push(h('span', null, '📌 ' + D.dayLabel(it.plan.day)));
   if (it.carried) meta.push(h('span', null, `Carried ${it.carried}×`));
   const tag = opts.hideChain ? null : chainTag(it);
   if (tag) meta.push(tag);
@@ -169,7 +172,8 @@ function taskRow(it, day = today(), opts = {}) {
 }
 
 function toggleTask(it, day, done) {
-  if (day !== today()) { toast('Past days are locked'); return; }
+  if (day < today()) { toast('Past days are locked'); return; }
+  if (day > today()) { toast('You can check this off on the day'); return; }
   if (done) { act(() => C.uncheck(state, it.id, now())); return; }
   if (it.metric) { openMetric(it); return; }
   act(() => C.checkOff(state, it.id, now()));
@@ -220,7 +224,7 @@ function render() {
     case 'tasks': title = 'Tasks'; node = viewTasks(); sub = ui.tasksTab === 'day' ? D.dayLabel(t) : ui.tasksTab === 'week' ? D.periodLabel('week', D.weekKey(t)) : D.periodLabel('quarter', D.quarterKey(t)); break;
     case 'gets': title = 'Gets'; node = viewGets(); break;
     case 'settings': title = 'Settings'; node = viewSettings(); break;
-    default: title = 'Today'; sub = D.dayLabel(t); node = viewToday();
+    default: ({ title, sub } = schedTitle()); node = viewSchedule();
   }
   $('#title').textContent = title;
   $('#subtitle').textContent = sub;
@@ -229,7 +233,7 @@ function render() {
     const on = a.dataset.tab === r.name || (r.name === 'goal' && a.dataset.tab === 'goals');
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  $('#fab').hidden = r.name === 'settings';
+  $('#fab').hidden = r.name === 'settings' || (r.name === 'today' && schedIsPast());
 }
 
 function promptBanner() {
@@ -239,30 +243,301 @@ function promptBanner() {
     h('button', { class: 'btn primary', type: 'button', onclick: openReview }, 'Review'));
 }
 
-function viewToday() {
-  const t = today();
+// ----- Schedule (day / week / quarter, swipe between periods) -----
+const anchor = () => viewDay || today();
+const schedPk = () => D.periodKey(ui.schedLevel, anchor());
+const curPk = () => D.periodKey(ui.schedLevel, today());
+function schedIsPast() { return schedPk() < curPk(); }
+
+function schedTitle() {
+  const lvl = ui.schedLevel, pk = schedPk(), t = today();
+  const rel = pk === curPk() ? 0 : pk === D.periodKey(lvl, schedStep(t, 1)) ? 1 : pk === D.periodKey(lvl, schedStep(t, -1)) ? -1 : null;
+  if (lvl === 'day') {
+    const names = { 0: 'Today', 1: 'Tomorrow', '-1': 'Yesterday' };
+    return rel !== null ? { title: names[rel], sub: D.dayLabel(pk) } : { title: D.dayLabel(pk), sub: pk.slice(0, 4) };
+  }
+  const s0 = D.periodStart(lvl, pk), e0 = D.periodEnd(lvl, pk);
+  const range = `${D.dayLabel(s0, false)} – ${D.dayLabel(e0, false)}`;
+  const word = lvl === 'week' ? 'week' : 'quarter';
+  const names = { 0: `This ${word}`, 1: `Next ${word}`, '-1': `Last ${word}` };
+  if (rel !== null) return { title: names[rel], sub: lvl === 'quarter' ? `${D.periodLabel('quarter', pk)} · ${range}` : range };
+  return { title: lvl === 'week' ? D.periodLabel('week', pk) : D.periodLabel('quarter', pk), sub: lvl === 'week' ? range : range + ' ' + pk.slice(0, 4) };
+}
+
+// The anchor day `n` periods away from day k at the current level.
+function schedStep(k, n) {
+  const lvl = ui.schedLevel;
+  if (lvl === 'day') return D.addDays(k, n);
+  let pk = D.periodKey(lvl, k);
+  for (let i = 0; i < Math.abs(n); i++) pk = n > 0 ? D.nextPeriod(lvl, pk) : D.periodKey(lvl, D.addDays(D.periodStart(lvl, pk), -1));
+  return pk === D.periodKey(lvl, today()) ? today() : D.periodStart(lvl, pk);
+}
+
+function schedGo(n) {
+  const next = schedStep(anchor(), n);
+  viewDay = next === today() ? null : next;
+  render();
+  window.scrollTo(0, 0);
+}
+function schedOpen(level, day) {
+  ui.schedLevel = level; setSetting('ui', ui);
+  viewDay = day && day !== today() ? day : null;
+  if (location.hash && location.hash !== '#today') location.hash = '#today'; else render();
+  window.scrollTo(0, 0);
+}
+
+function schedNav() {
+  const atNow = schedPk() === curPk();
+  const nowWord = { day: 'Today', week: 'This week', quarter: 'This quarter' }[ui.schedLevel];
+  return h('div', null,
+    segmented([['day', 'Day'], ['week', 'Week'], ['quarter', 'Quarter']], ui.schedLevel, v => {
+      ui.schedLevel = v; setSetting('ui', ui);
+      const a = anchor();
+      viewDay = D.periodKey(v, a) === D.periodKey(v, today()) ? null : (v === 'day' ? a : D.periodStart(v, D.periodKey(v, a)));
+      render();
+    }),
+    h('div', { class: 'pager' },
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous', onclick: () => schedGo(-1) }, '‹'),
+      atNow ? h('span', { class: 'muted' }, 'Swipe to see other ' + (ui.schedLevel === 'day' ? 'days' : ui.schedLevel + 's'))
+        : h('button', { class: 'chip', type: 'button', onclick: () => { viewDay = null; render(); } }, 'Back to ' + nowWord.toLowerCase()),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next', onclick: () => schedGo(1) }, '›')));
+}
+
+function viewSchedule() {
   const wrap = h('div');
   wrap.append(promptBanner() || '');
   if (!conn) wrap.append(h('div', { class: 'banner' }, h('p', null, 'Connect your Google Sheet to record progress and sync your calendar.'), h('a', { class: 'btn', href: '#settings' }, 'Set up')));
+  wrap.append(schedNav());
+  const lvl = ui.schedLevel, pk = schedPk();
+  if (lvl === 'day') {
+    const d = anchor(), t = today();
+    wrap.append(d === t ? todayContent() : d > t ? futureDay(d) : pastDay(d));
+  } else if (lvl === 'week') wrap.append(weekView(pk));
+  else wrap.append(quarterView(pk));
+  return wrap;
+}
+
+// Items on a day that is today or later: tasks due/dated that day + planned reminders.
+function dayItems(d) {
+  const seen = new Set();
+  const out = [];
+  for (const it of [...C.tasksForDay(state, d), ...C.plannedFor(state, d)]) if (!seen.has(it.id)) { seen.add(it.id); out.push(it); }
+  return out;
+}
+const isPlannedOn = (it, d) => !!(it.plan && it.plan.day === d && C.isPlannable(it));
+
+function todayContent() {
+  const t = today();
+  const wrap = h('div');
   const tasks = C.tasksForDay(state, t);
+  const ids = new Set(tasks.map(x => x.id));
+  const planned = C.plannedFor(state, t).filter(x => !ids.has(x.id));
   const timed = tasks.filter(taskTime).sort((a, b) => taskTime(a).localeCompare(taskTime(b)));
   const untimed = tasks.filter(x => !taskTime(x)).sort(sortTasks);
-  wrap.append(sec('Schedule', null, list(timed.map(it => taskRow(it, t, { timeCol: true, context: 'today' }))) || empty('Nothing scheduled today.')));
-  wrap.append(sec('Tasks', linkBtn('Add', () => openForm({ kind: 'task', level: 'day' })),
-    list(untimed.map(it => taskRow(it, t, { context: 'today' }))) || empty('No tasks for today. Tap + to add one.')));
+  if (timed.length) wrap.append(sec('Calendar', null, list(timed.map(it => taskRow(it, t, { timeCol: true, context: 'today' })))));
+  wrap.append(sec('Tasks', linkBtn('Add', () => openPlanner(t)),
+    list(untimed.map(it => taskRow(it, t, { context: 'today' }))) || empty('No tasks for today. Tap + to add one or plan one from this week.')));
+  if (planned.length) wrap.append(sec('Planned for today', null, list(planned.map(it => plannedRow(it, t)))));
   const gets = C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active' || g.doneDay === t);
   wrap.append(sec('Gets today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })),
     list(gets.map(getRow)) || empty('Nothing to get today.')));
   const wk = D.weekKey(t);
-  const weekTasks = C.listFor(state, 'task', 'week', wk).filter(x => !C.isDoneOn(state, x, t) && !(x.sched && x.sched.date === t));
+  const weekTasks = C.listFor(state, 'task', 'week', wk).filter(x => !C.isDoneOn(state, x, t) && !(x.sched && x.sched.date === t) && !isPlannedOn(x, t));
   const weekGets = C.listFor(state, 'get', 'week', wk).filter(g => g.status === 'active');
   if (weekTasks.length || weekGets.length) {
-    wrap.append(sec('Still this week', linkBtn('All', () => { ui.tasksTab = 'week'; setSetting('ui', ui); location.hash = '#tasks'; }),
+    wrap.append(sec('Still this week', linkBtn('Week', () => schedOpen('week')),
       list([...weekTasks.map(it => taskRow(it, t)), ...weekGets.map(getRow)])));
   }
   const traits = activeTraits();
   if (traits.length) wrap.append(sec('This week I am', null, h('div', null, traits.map(tr => h('a', { class: 'card trait', href: '#traits' }, h('h3', { style: 'margin:0' }, tr.title))))));
   return wrap;
+}
+
+function futureDay(d) {
+  const wrap = h('div');
+  const items = dayItems(d);
+  const timed = items.filter(taskTime).sort((a, b) => taskTime(a).localeCompare(taskTime(b)));
+  const untimed = items.filter(x => !taskTime(x)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (timed.length) wrap.append(sec('Calendar', null, list(timed.map(it => peekRow(it, d, true)))));
+  wrap.append(sec('Tasks', linkBtn('Add', () => openPlanner(d)),
+    list(untimed.map(it => peekRow(it, d))) || empty('Nothing planned yet. Tap + to plan something for this day.')));
+  wrap.append(h('p', { class: 'hint' }, 'You can check these off on the day.' + (D.diffDays(today(), d) > 7 ? ' Google Calendar events show up to a week ahead.' : '')));
+  return wrap;
+}
+
+function pastDay(d) {
+  const recs = C.recordsOn(state, d).filter(r => r.kind !== 'trait');
+  return h('div', null, sec('What happened', null, list(recs.map(recRow)) || empty('Nothing recorded this day.')));
+}
+
+function dayHead(d) {
+  const t = today();
+  const label = d === t ? 'Today · ' + D.dayLabel(d) : d === D.addDays(t, 1) ? 'Tomorrow · ' + D.dayLabel(d) : D.dayLabel(d);
+  return linkBtn(label, () => schedOpen('day', d));
+}
+
+function weekView(wk) {
+  const wrap = h('div');
+  const t = today(), cur = D.weekKey(t), start = wk.slice(1);
+  if (wk >= cur) {
+    const tasks = C.listFor(state, 'task', 'week', wk);
+    const subs = Object.values(state.items).filter(x => x.kind === 'sub' && x.level === 'week' &&
+      ((x.status === 'active' && x.period <= wk) || (x.status === 'done' && x.period === wk && x.doneDay >= start)));
+    const gets = C.listFor(state, 'get', 'week', wk).filter(g => g.status === 'active' || (g.doneDay && g.doneDay >= start));
+    const rows = [...subs.map(s => plannedRow(s, wk === cur ? t : start, { list: true })), ...tasks.map(it => wk === cur ? taskRow(it, t, { planTag: true }) : peekRow(it, start, false, { planTag: true })), ...gets.map(getRow)];
+    wrap.append(sec('This week, any day', linkBtn('Add', () => openForm({ kind: 'task', level: 'week', day: wk === cur ? t : start })),
+      list(rows) || empty('No weekly tasks or sub-goals.')));
+  }
+  for (let i = 0; i < 7; i++) {
+    const d = D.addDays(start, i);
+    let body;
+    if (d < t) {
+      const recs = C.recordsOn(state, d).filter(r => r.kind !== 'trait');
+      body = list(recs.map(recRow)) || h('p', { class: 'muted small' }, 'Nothing recorded.');
+    } else {
+      const items = dayItems(d).sort((a, b) => (taskTime(a) || '99').localeCompare(taskTime(b) || '99') || a.createdAt.localeCompare(b.createdAt));
+      body = list(items.map(it => d === t ? (isPlannedOn(it, d) && !C.tasksForDay(state, d).includes(it) ? plannedRow(it, d) : taskRow(it, d, { timeCol: !!taskTime(it), context: 'today' })) : peekRow(it, d, !!taskTime(it))))
+        || h('p', { class: 'muted small' }, 'Nothing yet.');
+    }
+    wrap.append(h('section', { class: 'sec day-sec' + (d === t ? ' now' : '') }, h('div', { class: 'sec-h' }, dayHead(d),
+      d >= t ? linkBtn('+', () => openPlanner(d)) : null), body));
+  }
+  return wrap;
+}
+
+function quarterView(qk) {
+  const wrap = h('div');
+  const t = today(), cur = D.quarterKey(t);
+  const qs = D.periodStart('quarter', qk), qe = D.periodEnd('quarter', qk);
+  if (qk >= cur) {
+    const tasks = C.listFor(state, 'task', 'quarter', qk);
+    const subs = Object.values(state.items).filter(x => x.kind === 'sub' && x.level === 'quarter' &&
+      ((x.status === 'active' && x.period <= qk) || (x.status === 'done' && x.period === qk && x.doneDay >= qs)));
+    const rows = [...subs.map(s => plannedRow(s, qk === cur ? t : qs, { list: true })), ...tasks.map(it => qk === cur ? taskRow(it, t, { planTag: true }) : peekRow(it, qs, false, { planTag: true }))];
+    wrap.append(sec('This quarter, any time', linkBtn('Add', () => openForm({ kind: 'task', level: 'quarter', day: qk === cur ? t : qs })),
+      list(rows) || empty('No quarterly tasks or sub-goals.')));
+  }
+  const weeks = [];
+  for (let w = D.weekKey(qs); w.slice(1) <= qe; w = D.nextPeriod('week', w)) weeks.push(w);
+  const rows = weeks.map(w => {
+    const ws = w.slice(1);
+    let done = 0, missed = 0, planned = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = D.addDays(ws, i);
+      if (d < qs || d > qe) continue;
+      if (d < t) for (const r of C.recordsOn(state, d)) { if (r.kind === 'trait') continue; if (['done', 'subdone', 'goaldone'].includes(r.status)) done++; else if (r.status === 'missed') missed++; }
+      else planned += dayItems(d).filter(it => !C.isDoneOn(state, it, d)).length;
+      if (d === t) for (const r of C.recordsOn(state, d)) if (['done', 'subdone', 'goaldone'].includes(r.status)) done++;
+    }
+    const bits = [];
+    if (done) bits.push(`${done} done`);
+    if (missed) bits.push(`${missed} not done`);
+    if (planned) bits.push(`${planned} to do`);
+    return h('li', { class: 'row tap' + (w === D.weekKey(t) ? ' now' : ''), onclick: () => schedOpen('week', ws < t && D.weekKey(t) === w ? t : ws) },
+      h('div', { class: 'body' }, h('div', { class: 't' }, D.periodLabel('week', w) + (w === D.weekKey(t) ? ' (this week)' : '')),
+        h('div', { class: 'm' }, bits.length ? bits.join(' · ') : 'Nothing yet')),
+      h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
+  });
+  wrap.append(sec('Weeks', null, list(rows)));
+  return wrap;
+}
+
+// Read-only row for a day that isn't today (future preview).
+function peekRow(it, d, timeCol = false, opts = {}) {
+  const meta = [];
+  if (it.src) meta.push(h('span', { class: 'tag cal' }, 'Calendar'));
+  if (it.recur) meta.push(h('span', null, '↻ ', repeatLabel(it)));
+  if (C.isPlannable(it)) meta.push(h('span', null, `${levelName[it.level]} ${it.kind === 'sub' ? 'sub-goal' : 'task'}`));
+  if (opts.planTag && it.plan && it.plan.day >= today()) meta.push(h('span', null, '📌 ' + D.dayLabel(it.plan.day)));
+  const tag = chainTag(it);
+  if (tag) meta.push(tag);
+  const t = taskTime(it);
+  return h('li', { class: 'row peek' },
+    h('span', { class: 'check' + (it.kind === 'sub' ? ' sq' : '') + ' off', 'aria-hidden': 'true' }),
+    timeCol ? h('span', { class: 'time' }, t ? D.hhmmLabel(t) : '') : null,
+    h('div', { class: 'body' }, h('div', { class: 't' }, it.title), meta.length ? h('div', { class: 'm' }, meta) : null),
+    h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it, { day: d }) }, '⋯'));
+}
+
+// A weekly/quarterly item shown on a day (reminder) or in a period list. Checking it off completes the item.
+function plannedRow(it, d, opts = {}) {
+  if (it.kind === 'task') return d === today() ? taskRow(it, d, { context: 'today', planTag: opts.list, plannedHere: !opts.list }) : peekRow(it, d, false, { planTag: true });
+  const t = today();
+  const done = it.status === 'done';
+  const meta = [h('span', null, `${levelName[it.level]} sub-goal`)];
+  if (it.carried) meta.push(h('span', null, `Rolled over ${it.carried}×`));
+  if (opts.list && it.plan && it.plan.day >= t && !done) meta.push(h('span', null, '📌 ' + D.dayLabel(it.plan.day)));
+  const tag = chainTag(it);
+  if (tag) meta.push(tag);
+  const canCheck = d === t && (it.status === 'active' || it.doneDay === t);
+  return h('li', { class: 'row' + (done ? ' done' : '') },
+    canCheck ? h('button', {
+      class: 'check sq' + (done ? ' on' : ''), type: 'button', 'aria-label': (done ? 'Undo ' : 'Complete ') + it.title,
+      onclick: () => act(() => done ? C.uncheck(state, it.id, now()) : C.checkOff(state, it.id, now())),
+    }) : h('span', { class: 'check sq off' + (done ? ' on' : ''), 'aria-hidden': 'true' }),
+    h('div', { class: 'body' }, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, meta)),
+    h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it, { day: d }) }, '⋯'));
+}
+
+const REC_ICON = { done: '✓', subdone: '★', goaldone: '★', missed: '✗', moved: '→', rolled: '→', dropped: '—', kept: '→', decided: '—', waitlonger: '⏳' };
+function recRow(r) {
+  const it = state.items[r.itemId];
+  const time = r.at ? D.timeLabel(new Date(r.at)) : '';
+  const val = typeof r.value === 'number' ? `${r.value}${r.unit ? ' ' + r.unit : ''}` : '';
+  const what = {
+    done: ['Done', time, val].filter(Boolean).join(' · '), subdone: 'Sub-goal done' + (time ? ' · ' + time : ''), goaldone: 'Goal done' + (time ? ' · ' + time : ''),
+    missed: 'Not done', moved: 'Moved → ' + r.movedTo, rolled: 'Rolled over → ' + r.movedTo, dropped: 'Dropped', kept: 'Kept for ' + r.movedTo,
+    decided: 'Decided against', waitlonger: r.movedTo,
+  }[r.status] || r.status;
+  const good = ['done', 'subdone', 'goaldone'].includes(r.status);
+  const canFix = r.status === 'done' && val && it && it.metric;
+  return h('li', { class: 'row rec' + (good ? ' good' : r.status === 'missed' ? ' bad' : '') },
+    h('span', { class: 'rec-i', 'aria-hidden': 'true' }, REC_ICON[r.status] || '•'),
+    h('div', { class: 'body' }, h('div', { class: 't' }, r.title), h('div', { class: 'm' }, h('span', null, what), r.kind === 'get' ? h('span', { class: 'tag cal' }, 'Get') : null)),
+    canFix ? h('button', { class: 'link', type: 'button', onclick: () => openCorrection({ value: r.value, day: r.day, recId: r.id }, it) }, 'Correct') : null);
+}
+
+// "+" on a day: plan an existing weekly/quarterly item onto it, or create a new task for that day.
+function openPlanner(d) {
+  const t = today();
+  if (d < t) return;
+  const cands = C.planCandidates(state, d, t);
+  const pick = it => act(() => { C.planItem(state, it.id, d, now()); closeSheet(); toast(`Planned for ${d === t ? 'today' : D.dayLabel(d)}`); });
+  const row = it => {
+    const meta = [h('span', null, `${levelName[it.level]} ${it.kind === 'sub' ? 'sub-goal' : 'task'}`)];
+    if (it.recur) meta.push(h('span', null, '↻ ', repeatLabel(it)));
+    if (it.plan && it.plan.day >= t) meta.push(h('span', null, '📌 now ' + D.dayLabel(it.plan.day)));
+    const tag = chainTag(it); if (tag) meta.push(tag);
+    return h('li', { class: 'row tap', onclick: () => pick(it) },
+      h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'),
+      h('div', { class: 'body' }, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, meta)));
+  };
+  const weekly = cands.filter(x => x.level === 'week'), quarterly = cands.filter(x => x.level === 'quarter');
+  const body = h('div', null,
+    h('button', { class: 'btn primary block', type: 'button', onclick: () => { closeSheet(); openForm({ kind: 'task', level: 'day', day: d }); } }, d === t ? 'New task or get' : 'New task for this day'),
+    weekly.length ? sec(`This week’s goals and tasks`, null, list(weekly.map(row))) : null,
+    quarterly.length ? sec(`This quarter’s goals and tasks`, null, list(quarterly.map(row))) : null,
+    cands.length ? h('p', { class: 'hint' }, 'Tap one to plan it for this day. Checking it off that day completes it.')
+      : h('p', { class: 'hint' }, 'Open weekly and quarterly tasks and sub-goals will show here so you can plan them onto a day.'));
+  openSheet(d === t ? 'Add to today' : 'Plan ' + D.dayLabel(d), body);
+}
+
+// Pick a day to plan an item on.
+function openPlanDay(it) {
+  const t = today();
+  const max = it.kind === 'task' ? D.periodEnd(it.level, it.recur ? D.periodKey(it.level, t) : it.period) : '';
+  const inp = h('input', { class: 'input', type: 'date', value: it.plan && it.plan.day >= t ? it.plan.day : t, min: t, max: max || null, id: 'pd' });
+  const err = h('p', { class: 'err', hidden: true });
+  openSheet('Plan for a day', h('div', null,
+    h('p', { class: 'muted', style: 'margin-top:0' }, it.title),
+    h('div', { class: 'field' }, h('label', { for: 'pd' }, 'Day'), inp),
+    err,
+    h('button', {
+      class: 'btn primary block', type: 'button', onclick: () => {
+        try { C.planItem(state, it.id, inp.value, now()); closeSheet(); commit(); toast('Planned for ' + (inp.value === t ? 'today' : D.dayLabel(inp.value))); }
+        catch (e) { err.textContent = e.message; err.hidden = false; }
+      },
+    }, 'Plan')));
 }
 
 function sortTasks(a, b) {
@@ -647,7 +922,7 @@ function openCorrection(v, t) {
 }
 
 // ----- item actions -----
-function openActions(it) {
+function openActions(it, ctx = {}) {
   const t = today();
   const btns = [];
   const done = it.kind === 'task' && it.recur ? C.isDoneOn(state, it, t) : it.status === 'done';
@@ -658,6 +933,20 @@ function openActions(it) {
   }
   if (it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openForm({ edit: it }); } }, 'Edit'));
   if (done && (it.recur ? true : it.doneDay === t)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.uncheck(state, it.id, now())); } }, 'Undo check-off'));
+  // planning weekly/quarterly items onto a day
+  if (C.isPlannable(it) && it.status === 'active' && !done) {
+    if (ctx.day && ctx.day >= t && it.plan && it.plan.day === ctx.day) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.unplanItem(state, it.id)); toast('Removed from ' + (ctx.day === t ? 'today' : D.dayLabel(ctx.day))); } }, 'Remove from ' + (ctx.day === t ? 'today' : D.dayLabel(ctx.day))));
+    else if (it.plan && it.plan.day >= t) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.unplanItem(state, it.id)); } }, 'Unplan (was ' + (it.plan.day === t ? 'today' : D.dayLabel(it.plan.day)) + ')'));
+    if (!(it.plan && it.plan.day === t) && C.canPlan(state, it, t, t)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.planItem(state, it.id, t, now())); toast('Planned for today'); } }, 'Do it today'));
+    btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openPlanDay(it); } }, 'Plan for a day…'));
+  }
+  // moving a one-off daily task
+  if (it.kind === 'task' && it.level === 'day' && !it.recur && it.status === 'active' && it.period >= t) {
+    const next = D.addDays(it.period, 1);
+    btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.moveTask(state, it.id, next, now())); toast('Moved to ' + (next === D.addDays(t, 1) ? 'tomorrow' : D.dayLabel(next))); } },
+      next === D.addDays(t, 1) ? 'Move to tomorrow' : 'Move to ' + D.dayLabel(next)));
+    if (D.weekKey(it.period) === D.weekKey(t)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.moveTask(state, it.id, 'week', now())); toast('Moved to this week'); } }, 'Move to this week (no set day)'));
+  }
   if ((it.kind === 'goal') && it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: async () => { closeSheet(); if (await confirmSheet('Goal achieved?', `Mark “${it.title}” as done?`, 'Mark done')) act(() => C.checkOff(state, it.id, now())); } }, 'Mark goal done'));
   if (it.kind === 'sub' && it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.checkOff(state, it.id, now())); } }, 'Mark sub-goal done'));
   if (it.status === 'active' && it.kind !== 'trait') btns.push(h('button', {
@@ -690,6 +979,7 @@ function openForm(opts = {}) {
   const editing = opts.edit || null;
   let kind = editing ? editing.kind : (opts.kind || defaultKindForRoute());
   let level = editing ? editing.level : (opts.level || C.LEVEL_OF_KIND[kind][0]);
+  const forDay = !editing && opts.day && opts.day > today() ? opts.day : today();
   const f = {
     title: editing ? editing.title : '',
     parentId: editing ? editing.parentId : (opts.parentId || null),
@@ -699,7 +989,7 @@ function openForm(opts = {}) {
     endType: editing && editing.recurEnd ? editing.recurEnd.type : 'never',
     endDate: editing && editing.recurEnd && editing.recurEnd.date ? editing.recurEnd.date : D.addDays(today(), 30),
     sched: editing ? !!editing.sched : false,
-    sDate: editing && editing.sched ? editing.sched.date : today(),
+    sDate: editing && editing.sched ? editing.sched.date : forDay,
     sTime: editing && editing.sched ? editing.sched.time : '09:00',
     sDur: editing && editing.sched ? editing.sched.dur : 30,
     metric: editing ? !!editing.metric : false,
@@ -737,6 +1027,7 @@ function openForm(opts = {}) {
             if (f.recurMode !== 'none') f.recurMode = v === 'day' ? 'days' : 'on';
             draw();
           })));
+      if (forDay !== today()) parts.push(h('p', { class: 'hint', style: 'margin-top:-4px' }, f.recurMode !== 'none' ? `Starts ${level === 'day' ? D.dayLabel(forDay) : D.periodLabel(level, D.periodKey(level, forDay))}.` : `For ${D.periodLabel(level, D.periodKey(level, forDay))}.`));
       parts.push(parentField());
       parts.push(repeatFields());
       parts.push(schedFields());
@@ -841,7 +1132,7 @@ function openForm(opts = {}) {
       if (kind === 'task') {
         if (f.recurMode !== 'none') {
           if (level === 'day' && f.recurMode === 'days') { if (!f.days.length) throw new Error('Pick at least one day'); recur = { type: 'weekdays', days: [...f.days].sort() }; }
-          else if (level === 'day' && f.recurMode === 'n') { if (!(f.n >= 1)) throw new Error('Enter how many days'); recur = { type: 'everyN', n: f.n | 0, anchor: editing && editing.recur && editing.recur.anchor ? editing.recur.anchor : (f.sched ? f.sDate : today()) }; }
+          else if (level === 'day' && f.recurMode === 'n') { if (!(f.n >= 1)) throw new Error('Enter how many days'); recur = { type: 'everyN', n: f.n | 0, anchor: editing && editing.recur && editing.recur.anchor ? editing.recur.anchor : (f.sched ? f.sDate : forDay) }; }
           else if (level === 'week') recur = { type: 'weekly' };
           else if (level === 'quarter') recur = { type: 'quarterly' };
           recurEnd = { type: f.endType, date: f.endType === 'date' ? f.endDate : undefined };
@@ -861,6 +1152,10 @@ function openForm(opts = {}) {
         C.editItem(state, editing.id, ch);
       } else {
         const fields = { kind, level, title: f.title, parentId: (kind === 'task' || kind === 'sub') ? f.parentId : null, recur, recurEnd, sched, metric };
+        if (kind === 'task' && forDay > today()) {
+          if (recur) fields.startDay = level === 'day' ? forDay : D.periodStart(level, D.periodKey(level, forDay));
+          else fields.period = D.periodKey(level, forDay);
+        }
         if (kind === 'get' && level === 'waiting') {
           const days = f.waitCustom ? +f.waitCustom : f.wait;
           if (!(days >= 1)) throw new Error('How many days should it wait?');
@@ -1014,8 +1309,27 @@ $('#fab').addEventListener('click', () => {
   if (r.name === 'goal') { openForm({ kind: 'sub', level: 'quarter', parentId: r.id }); return; }
   if (r.name === 'tasks') { openForm({ kind: 'task', level: ui.tasksTab }); return; }
   if (r.name === 'gets') { openForm({ kind: 'get', level: ui.getsTab }); return; }
+  if (r.name === 'today') {
+    if (ui.schedLevel === 'day') openPlanner(anchor());
+    else openForm({ kind: 'task', level: ui.schedLevel, day: schedPk() === curPk() ? today() : D.periodStart(ui.schedLevel, schedPk()) });
+    return;
+  }
   openForm({});
 });
+// Swipe left/right on Schedule to move between days / weeks / quarters.
+let swipe = null;
+$('#view').addEventListener('touchstart', e => {
+  if (route().name !== 'today' || e.touches.length !== 1 || !$('#sheet').hidden) { swipe = null; return; }
+  const p = e.touches[0];
+  swipe = { x: p.clientX, y: p.clientY, at: Date.now() };
+}, { passive: true });
+$('#view').addEventListener('touchend', e => {
+  if (!swipe) return;
+  const p = e.changedTouches[0];
+  const dx = p.clientX - swipe.x, dy = p.clientY - swipe.y, dt = Date.now() - swipe.at;
+  swipe = null;
+  if (dt < 700 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.8) schedGo(dx < 0 ? 1 : -1);
+}, { passive: true });
 $('#settingsBtn').addEventListener('click', () => { location.hash = '#settings'; });
 $('#syncBtn').addEventListener('click', () => { if (conn) { toast(sync.msg || 'Syncing'); runSync(); } else location.hash = '#settings'; });
 

@@ -354,3 +354,90 @@ test('goals calendar read-back: drag moves task, delete clears schedule, pending
   C.readbackGoalEvents(s, [], '2026-01-05', '2026-07-01', now); // op pending → untouched
   assert.ok(s.items[u.id].sched);
 });
+
+test('planning weekly/quarterly items onto a day; checking off there completes the item', () => {
+  const s = fresh(); // Mon Jan 5 2026, week W2026-01-04 (Sun Jan 4 – Sat Jan 10)
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'Fit' });
+  const ws = mk(s, { kind: 'sub', level: 'week', title: 'Run 3x', parentId: g.id });
+  const wt = mk(s, { kind: 'task', level: 'week', title: 'Call grandma' });
+  const rw = mk(s, { kind: 'task', level: 'week', title: 'Clean car', recur: { type: 'weekly' } });
+  const qt = mk(s, { kind: 'task', level: 'quarter', title: 'Taxes' });
+  const day = mk(s, { kind: 'task', level: 'day', title: 'Daily thing' });
+  const today = '2026-01-05';
+  const cands = C.planCandidates(s, '2026-01-07', today).map(x => x.id);
+  assert.deepEqual(new Set(cands), new Set([ws.id, wt.id, rw.id, qt.id]));
+  assert.ok(!cands.includes(day.id));
+  // weekly task can't be planned outside its week; sub-goal can (it rolls over); past days refused
+  assert.throws(() => C.planItem(s, wt.id, '2026-01-12', at(today)), /Pick a day in/);
+  assert.ok(C.canPlan(s, ws, '2026-01-12', today));
+  assert.throws(() => C.planItem(s, wt.id, '2026-01-04', at(today)), /today or a later/);
+  assert.throws(() => C.planItem(s, day.id, '2026-01-07', at(today)), /Only weekly/);
+  C.planItem(s, wt.id, '2026-01-07', at(today));
+  C.planItem(s, rw.id, '2026-01-07', at(today));
+  C.planItem(s, ws.id, '2026-01-06', at(today));
+  assert.deepEqual(new Set(C.plannedFor(s, '2026-01-07').map(x => x.id)), new Set([wt.id, rw.id]));
+  assert.ok(!C.planCandidates(s, '2026-01-07', today).some(x => x.id === wt.id)); // already planned that day
+  // on Wed: check off the reminders → items complete
+  C.closeThrough(s, at('2026-01-07'));
+  C.checkOff(s, wt.id, at('2026-01-07', 10));
+  C.checkOff(s, rw.id, at('2026-01-07', 11));
+  assert.equal(s.items[wt.id].status, 'done');
+  assert.equal(s.records[`${rw.id}@W2026-01-04`].status, 'done');
+  assert.deepEqual(new Set(C.plannedFor(s, '2026-01-07').map(x => x.id)), new Set([wt.id, rw.id])); // still shown, as done
+  assert.equal(C.plannedFor(s, '2026-01-08').length, 0);
+  // sub planned Tue, not done: it stays open in the week, not shown on other days, no record
+  assert.equal(s.items[ws.id].status, 'active');
+  assert.equal(C.plannedFor(s, '2026-01-08').length, 0);
+  assert.ok(!Object.values(s.records).some(r => r.itemId === ws.id));
+  // unplan
+  C.unplanItem(s, rw.id);
+  assert.ok(!s.items[rw.id].plan);
+});
+
+test('moved by review clears plan; move daily task to this week or a later day', () => {
+  const s = fresh();
+  const wt = mk(s, { kind: 'task', level: 'week', title: 'Call grandma' });
+  C.planItem(s, wt.id, '2026-01-09', at('2026-01-05'));
+  C.closeThrough(s, at('2026-01-11')); // week closed → prompt
+  const p = s.prompts.find(x => x.itemId === wt.id);
+  C.resolvePrompt(s, p.id, 'week', at('2026-01-11'));
+  assert.ok(!s.items[wt.id].plan);
+
+  const s2 = fresh();
+  const a = mk(s2, { kind: 'task', level: 'day', title: 'Buy stamps' });
+  const b = mk(s2, { kind: 'task', level: 'day', title: 'Email Sam', sched: { date: '2026-01-05', time: '09:00', dur: 30 } });
+  C.moveTask(s2, a.id, 'week', at('2026-01-05', 15));
+  assert.equal(s2.items[a.id].level, 'week');
+  assert.equal(s2.items[a.id].period, 'W2026-01-04');
+  assert.equal(s2.items[a.id].carried, 0);
+  assert.ok(Object.values(s2.records).some(r => r.itemId === a.id && r.status === 'moved' && r.movedTo === 'This week'));
+  assert.ok(C.listFor(s2, 'task', 'week', 'W2026-01-04').some(x => x.id === a.id));
+  C.moveTask(s2, b.id, '2026-01-06', at('2026-01-05', 15));
+  assert.equal(s2.items[b.id].period, '2026-01-06');
+  assert.equal(s2.items[b.id].sched.date, '2026-01-06');
+  assert.ok(s2.calOps.some(o => o.itemId === b.id && o.op === 'upsert'));
+  assert.ok(C.tasksForDay(s2, '2026-01-06').some(x => x.id === b.id));
+  assert.throws(() => C.moveTask(s2, b.id, '2026-01-05', at('2026-01-05')), /later day/);
+  // nothing prompts tonight for either
+  C.closeThrough(s2, at('2026-01-06'));
+  assert.ok(!s2.prompts.some(x => x.itemId === a.id || x.itemId === b.id));
+});
+
+test('items created for a future day or period', () => {
+  const s = fresh();
+  const t = mk(s, { kind: 'task', level: 'day', title: 'Dentist prep', period: '2026-01-08' });
+  assert.ok(!C.tasksForDay(s, '2026-01-05').some(x => x.id === t.id));
+  assert.ok(C.tasksForDay(s, '2026-01-08').some(x => x.id === t.id));
+  assert.throws(() => mk(s, { kind: 'task', level: 'day', title: 'Past', period: '2026-01-04' }), /today or a later/);
+  const r = mk(s, { kind: 'task', level: 'day', title: 'Stretch', recur: { type: 'weekdays', days: [1, 2, 3, 4, 5] }, startDay: '2026-01-12' });
+  assert.ok(!C.isDueOn(r, '2026-01-06'));
+  assert.ok(C.isDueOn(r, '2026-01-12'));
+  C.closeThrough(s, at('2026-01-09'));
+  assert.ok(!Object.values(s.records).some(x => x.itemId === r.id)); // no misses before it starts
+  const w = mk(s, { kind: 'task', level: 'week', title: 'Plan meals', recur: { type: 'weekly' }, startDay: '2026-01-11' }, '2026-01-09');
+  assert.ok(!C.isDueInPeriod(w, 'W2026-01-04'));
+  assert.ok(C.isDueInPeriod(w, 'W2026-01-11'));
+  // history for a day
+  C.checkOff(s, t.id, at('2026-01-08', 8));
+  assert.deepEqual(C.recordsOn(s, '2026-01-08').map(x => x.itemId), [t.id]);
+});

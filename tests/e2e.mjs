@@ -27,6 +27,8 @@ await page.waitForSelector('#view .sec');
 
 const shot = async (name, full = false) => { await page.waitForTimeout(350); return page.screenshot({ path: `${OUT}/${name}.png`, fullPage: full }); };
 const fab = () => page.click('#fab');
+const sheetBtn0 = name => page.locator('#sheetBody').getByRole('button', { name, exact: true });
+const fabToday = async () => { await fab(); await sheetBtn0('New task or get').click(); };
 const sheetBtn = name => page.locator('#sheetBody').getByRole('button', { name, exact: true });
 const fill = (sel, v) => page.locator('#sheetBody ' + sel).fill(v);
 const add = () => sheetBtn('Add').click();
@@ -81,19 +83,19 @@ await add();
 
 // scheduled one-off + standalone task + gets
 await page.goto('http://localhost:8765/index.html#today');
-await fab();
+await fabToday();
 await fill('#fTitle', 'Dentist');
 await page.locator('#sheetBody label.switch', { hasText: 'Schedule on calendar' }).locator('input').check();
 await page.locator('#sheetBody input[type=time]').fill('15:00');
 await add();
-await fab();
+await fabToday();
 await fill('#fTitle', 'Call the bank');
 await add();
-await fab();
+await fabToday();
 await sheetBtn('Get').click();
 await fill('#fTitle', 'Milk');
 await add();
-await fab();
+await fabToday();
 await sheetBtn('Get').click();
 await fill('#fTitle', '3D printer');
 await sheetBtn('Wait…').click();
@@ -172,6 +174,79 @@ await page.goto('http://localhost:8765/index.html#gets');
 await page.getByRole('button', { name: 'Waiting' }).click();
 await page.waitForSelector('text=3D printer');
 await shot('07-gets-waiting');
+
+// ----- Schedule: plan, move, look ahead and back (it's Sunday Jan 11) -----
+await page.goto('http://localhost:8765/index.html#today');
+assert.equal(await page.locator('#title').textContent(), 'Today');
+// weekly task from the Week view
+await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
+await fab();
+await fill('#fTitle', 'Call grandma');
+await add();
+await page.waitForSelector('text=This week, any day');
+assert.ok(await page.locator('.sec', { hasText: 'This week, any day' }).getByText('Call grandma').count());
+// Day view → forward to Tuesday with the arrow, then plan Call grandma there
+await page.locator('#view .seg').getByRole('button', { name: 'Day', exact: true }).click();
+await page.getByRole('button', { name: 'Next' }).click();
+assert.equal(await page.locator('#title').textContent(), 'Tomorrow');
+// swipe left → Tuesday
+await page.evaluate(() => {
+  const v = document.querySelector('#view');
+  const t = (x) => new Touch({ identifier: 1, target: v, clientX: x, clientY: 300 });
+  v.dispatchEvent(new TouchEvent('touchstart', { touches: [t(300)], changedTouches: [t(300)], bubbles: true }));
+  v.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [t(150)], bubbles: true }));
+});
+assert.equal(await page.locator('#title').textContent(), 'Tue Jan 13');
+await page.waitForSelector('text=15-min run'); // repeating daily shows ahead
+await fab();
+assert.ok(await page.locator('#sheetBody').getByText('Run every day').count(), 'weekly sub-goal offered');
+await page.locator('#sheetBody .row', { hasText: 'Call grandma' }).click();
+await toastWait('Planned for Tue Jan 13');
+await page.waitForSelector('#view .row.peek:has-text("Call grandma")');
+await shot('09-schedule-tuesday');
+// new task for that future day
+await fab();
+await sheetBtn0('New task for this day').click();
+await fill('#fTitle', 'Pick up suit');
+await add();
+await page.waitForSelector('#view .row.peek:has-text("Pick up suit")');
+// back to today; move a task to "this week"
+await page.getByRole('button', { name: 'Back to today' }).click();
+await fabToday();
+await fill('#fTitle', 'Mail letter');
+await add();
+await page.getByRole('button', { name: 'Options for Mail letter' }).click();
+await sheetBtn0('Move to this week (no set day)').click();
+await page.waitForSelector('.sec:has-text("Still this week") >> text=Mail letter');
+// week view shows the week; last week shows what happened
+await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
+await page.waitForSelector('.day-sec:has-text("Tue Jan 13") >> text=Call grandma');
+await page.waitForSelector('.day-sec:has-text("Tue Jan 13") >> text=Pick up suit');
+await shot('10-schedule-week');
+await page.getByRole('button', { name: 'Previous' }).click();
+assert.equal(await page.locator('#title').textContent(), 'Last week');
+await page.waitForSelector('.day-sec:has-text("Mon Jan 5") >> text=Done · 8:00am · 182.4 lb');
+await page.waitForSelector('.day-sec:has-text("Tue Jan 6") >> .row.rec.bad:has-text("15-min run")'); // missed (Tuesday)
+await shot('11-schedule-last-week');
+// quarter view
+await page.locator('#view .seg').getByRole('button', { name: 'Quarter', exact: true }).click();
+assert.equal(await page.locator('#title').textContent(), 'This quarter');
+await page.waitForSelector('.row:has-text("Week of Jan 11 (this week)")');
+await shot('12-schedule-quarter');
+await page.locator('.row', { hasText: 'Week of Jan 4' }).click();
+assert.equal(await page.locator('#title').textContent(), 'Last week');
+await page.locator('#view .seg').getByRole('button', { name: 'Day', exact: true }).click();
+// Tuesday arrives: planned weekly task is on today; checking it off completes the weekly task
+await page.clock.setFixedTime(T('2026-01-13T07:00:00-06:00'));
+await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+await page.waitForTimeout(400);
+if (await page.locator('#sheet:not([hidden])').count()) await page.click('#sheet [data-close].icon-btn');
+await page.getByRole('button', { name: 'Back to today' }).click().catch(() => {});
+await page.waitForSelector('.sec:has-text("Planned for today") >> text=Call grandma');
+await page.getByRole('button', { name: 'Complete Call grandma' }).click();
+await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
+await page.waitForSelector('.sec:has-text("This week, any day") .row.done:has-text("Call grandma")');
+await page.locator('#view .seg').getByRole('button', { name: 'Day', exact: true }).click();
 
 // dark mode render
 await page.emulateMedia({ colorScheme: 'dark' });

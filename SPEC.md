@@ -14,8 +14,23 @@ Google Calendar. No claude.ai dependency.
 | **Tasks** | Daily, Weekly, Quarterly | Recurring, scheduled, or imported from calendar |
 | **Gets** | Today, This Week, Waiting | Shopping list; anything bigger is a Goal |
 
-The app opens to **Today** (pending reviews/prompts first, then today's tasks and gets).
-Tab bar: Today · Goals · Traits · Tasks · Gets.
+The app opens to **Schedule → Day → today** (pending reviews/prompts first, then today's tasks and gets).
+Tab bar: Schedule · Goals · Traits · Tasks · Gets.
+
+## Schedule tab
+- **Day / Week / Quarter** views. Swipe left/right (or ‹ ›) to move between periods; "Back to today" returns.
+- **Today**: interactive, as before. **Future days**: what's due or planned (repeats, one-offs, scheduled,
+  calendar events up to a week ahead, planned items); check-offs open on the day. **Past days**: read-only
+  record of what happened (done with time and number, not done, moved, dropped…); metric corrections allowed.
+- **Week**: "This week, any day" (weekly tasks, weekly sub-goals, weekly gets), then each day of the week.
+- **Quarter**: "This quarter, any time" (quarterly tasks and sub-goals), then each week with a summary; tap to open.
+- **+ on a day** lists open weekly and quarterly tasks and sub-goals for that day's week/quarter. Tapping one
+  **plans** it onto that day (a reminder; one planned day per item). Checking it off that day completes the
+  item itself. If the day passes, the plan lapses and the item stays open in its week/quarter (no record).
+  Weekly tasks can be planned on days in their own week; sub-goals on any later day (they roll over).
+  Or create a new task for that day (repeating tasks created this way start that day).
+- **Moving a one-off daily task** any time: "Move to tomorrow" or "Move to this week (no set day)".
+  Recorded as Moved on the sheet when moved off today; not counted as carried.
 
 ## Periods
 - Day ends at local midnight (device clock).
