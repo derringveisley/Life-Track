@@ -26,11 +26,21 @@ Tab bar: Schedule · Goals · Traits · Tasks · Gets.
 - **Quarter**: "This quarter, any time" (quarterly tasks and sub-goals), then each week with a summary; tap to open.
 - **+ on a day** lists open weekly and quarterly tasks and sub-goals for that day's week/quarter. Tapping one
   **plans** it onto that day (a reminder; one planned day per item). Checking it off that day completes the
-  item itself. If the day passes, the plan lapses and the item stays open in its week/quarter (no record).
+  item itself. If the day passes, the plan lapses and the item stays open in its week/quarter. The sheet
+  records it as missed that day ("✗ (planned)"); the app doesn't show that miss or count it in progress.
   Weekly tasks can be planned on days in their own week; sub-goals on any later day (they roll over).
   Or create a new task for that day (repeating tasks created this way start that day).
-- **Moving a one-off daily task** any time: "Move to tomorrow" or "Move to this week (no set day)".
-  Recorded as Moved on the sheet when moved off today; not counted as carried.
+- Today's planned weekly/quarterly items appear in the day's **Tasks** list (no separate section).
+- **Priority order**: hold a task in a day's Tasks list, then drag. Order is kept per day; done items sink.
+- **Two boxes on a row**: ✓ complete, and → **reschedule** (any day, week or quarter):
+  - One-off task → a day / a week (no set day) / a quarter (any time); its level becomes that level.
+    Weekly/quarterly tasks picking a day stay at their level and are planned on that day (moved to that
+    day's period first if needed). A link that isn't valid at the new level is removed (toast says so).
+  - Sub-goal → plan on a day, or move to a later period of its own level.
+  - Repeating weekly/quarterly task → plan this period's instance on a day. Repeating daily and calendar
+    tasks have no reschedule box.
+  - Moving out of a current period is recorded as Moved on the sheet; not counted as carried.
+- **Logo**: white train tracks leading to a train front, on green.
 
 ## Periods
 - Day ends at local midnight (device clock).

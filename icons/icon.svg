@@ -1,6 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#2346f5"/>
-  <circle cx="256" cy="256" r="150" fill="none" stroke="#fff" stroke-width="34"/>
-  <circle cx="256" cy="256" r="78" fill="none" stroke="#fff" stroke-width="34"/>
-  <circle cx="256" cy="256" r="22" fill="#fff"/>
+  <rect width="512" height="512" fill="#0e7a4e"/>
+  <rect x="79.6" y="480.7" width="352.8" height="22.6" rx="11.3" fill="#ffffff" opacity="0.97"/>
+  <rect x="121.3" y="411.2" width="269.3" height="17.7" rx="8.8" fill="#ffffff" opacity="0.85"/>
+  <rect x="153.8" y="357.1" width="204.4" height="13.8" rx="6.9" fill="#ffffff" opacity="0.76"/>
+  <rect x="178.1" y="316.5" width="155.7" height="10.9" rx="5.5" fill="#ffffff" opacity="0.69"/>
+  <rect x="196.1" y="286.6" width="119.8" height="8.8" rx="4.4" fill="#ffffff" opacity="0.64"/>
+  <rect x="209.4" y="264.4" width="93.1" height="7.2" rx="3.6" fill="#ffffff" opacity="0.60"/>
+  <rect x="219.3" y="248.0" width="73.4" height="6.0" rx="3.0" fill="#ffffff" opacity="0.57"/>
+  <polygon points="97.0,516 127.0,516 242.5,236 233.5,236" fill="#ffffff"/>
+  <polygon points="385.0,516 415.0,516 278.5,236 269.5,236" fill="#ffffff"/>
+  <rect x="198" y="104" width="116" height="128" rx="30" fill="none" stroke="#ffffff" stroke-width="13"/>
+  <rect x="220" y="128" width="72" height="40" rx="9" fill="#ffffff"/>
+  <circle cx="230" cy="200" r="9" fill="#ffffff"/><circle cx="282" cy="200" r="9" fill="#ffffff"/>
 </svg>

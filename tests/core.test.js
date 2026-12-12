@@ -385,10 +385,20 @@ test('planning weekly/quarterly items onto a day; checking off there completes t
   assert.equal(s.records[`${rw.id}@W2026-01-04`].status, 'done');
   assert.deepEqual(new Set(C.plannedFor(s, '2026-01-07').map(x => x.id)), new Set([wt.id, rw.id])); // still shown, as done
   assert.equal(C.plannedFor(s, '2026-01-08').length, 0);
-  // sub planned Tue, not done: it stays open in the week, not shown on other days, no record
+  // sub planned Tue, not done: stays open in the app; recorded missed for the sheet only
   assert.equal(s.items[ws.id].status, 'active');
   assert.equal(C.plannedFor(s, '2026-01-08').length, 0);
-  assert.ok(!Object.values(s.records).some(r => r.itemId === ws.id));
+  const pm = Object.values(s.records).filter(r => r.itemId === ws.id);
+  assert.equal(pm.length, 1);
+  assert.equal(pm[0].status, 'planmissed');
+  assert.equal(pm[0].day, '2026-01-06');
+  assert.equal(C.recordLine(pm[0]), 'Run 3x ✗ (planned)');
+  assert.ok(s.dirty[`${g.id}|2026-01-06|w:${ws.id}`]);
+  assert.equal(C.recordsOn(s, '2026-01-06').length, 0);           // hidden in the app
+  assert.equal(C.goalProgress(s, g.id, '2026').total, 1);          // not counted as a miss in progress
+  // the done reminders on Wed are not marked missed
+  C.closeThrough(s, at('2026-01-08'));
+  assert.ok(!Object.values(s.records).some(r => r.status === 'planmissed' && (r.itemId === wt.id || r.itemId === rw.id)));
   // unplan
   C.unplanItem(s, rw.id);
   assert.ok(!s.items[rw.id].plan);
@@ -417,7 +427,8 @@ test('moved by review clears plan; move daily task to this week or a later day',
   assert.equal(s2.items[b.id].sched.date, '2026-01-06');
   assert.ok(s2.calOps.some(o => o.itemId === b.id && o.op === 'upsert'));
   assert.ok(C.tasksForDay(s2, '2026-01-06').some(x => x.id === b.id));
-  assert.throws(() => C.moveTask(s2, b.id, '2026-01-05', at('2026-01-05')), /later day/);
+  assert.throws(() => C.moveTask(s2, b.id, '2026-01-04', at('2026-01-05')), /later day/);
+  assert.throws(() => C.moveTask(s2, b.id, '2026-01-06', at('2026-01-05')), /already/);
   // nothing prompts tonight for either
   C.closeThrough(s2, at('2026-01-06'));
   assert.ok(!s2.prompts.some(x => x.itemId === a.id || x.itemId === b.id));
@@ -440,4 +451,55 @@ test('items created for a future day or period', () => {
   // history for a day
   C.checkOff(s, t.id, at('2026-01-08', 8));
   assert.deepEqual(C.recordsOn(s, '2026-01-08').map(x => x.itemId), [t.id]);
+});
+
+test('reschedule: day / week / quarter, plans for weekly items, links and records', () => {
+  const s = fresh(); // Mon Jan 5 2026
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'Fit' });
+  const ws = mk(s, { kind: 'sub', level: 'week', title: 'Run 3x', parentId: g.id });
+  const d1 = mk(s, { kind: 'task', level: 'day', title: 'Jog', parentId: ws.id });
+  const wt = mk(s, { kind: 'task', level: 'week', title: 'Call grandma' });
+  const rd = mk(s, { kind: 'task', level: 'day', title: 'Floss', recur: { type: 'weekdays', days: [1] } });
+  const T = at('2026-01-05', 12);
+  assert.deepEqual(C.rescheduleLevels(s, rd), []);
+  assert.deepEqual(C.rescheduleLevels(s, ws), ['day', 'week']);
+  // daily → quarter: link to weekly sub-goal can't stay
+  const r1 = C.reschedule(s, d1.id, { level: 'quarter', pk: '2026-Q1' }, T);
+  assert.equal(s.items[d1.id].level, 'quarter');
+  assert.equal(r1.linkLost, 'Run 3x');
+  assert.equal(s.items[d1.id].parentId, null);
+  const mv = Object.values(s.records).find(r => r.itemId === d1.id && r.status === 'moved');
+  assert.equal(mv.movedTo, 'Q1 2026');
+  assert.equal(mv.loc.col, 'w:' + ws.id); // recorded where it was
+  // weekly task → day in its week = plan; → day next week = move + plan
+  C.reschedule(s, wt.id, { level: 'day', day: '2026-01-07' }, T);
+  assert.equal(s.items[wt.id].period, 'W2026-01-04');
+  assert.equal(s.items[wt.id].plan.day, '2026-01-07');
+  C.reschedule(s, wt.id, { level: 'day', day: '2026-01-13' }, T);
+  assert.equal(s.items[wt.id].period, 'W2026-01-11');
+  assert.equal(s.items[wt.id].level, 'week');
+  assert.equal(s.items[wt.id].plan.day, '2026-01-13');
+  // → next quarter at quarter level
+  C.reschedule(s, wt.id, { level: 'quarter', pk: '2026-Q2' }, T);
+  assert.equal(s.items[wt.id].level, 'quarter');
+  assert.ok(!s.items[wt.id].plan);
+  assert.throws(() => C.reschedule(s, wt.id, { level: 'week', pk: 'W2025-12-28' }, T), /later/);
+  // sub-goal → next week (skips this week); can't change level
+  C.reschedule(s, ws.id, { level: 'week', pk: 'W2026-01-11' }, T);
+  assert.equal(s.items[ws.id].period, 'W2026-01-11');
+  assert.throws(() => C.reschedule(s, ws.id, { level: 'quarter', pk: '2026-Q1' }, T), /Can’t move/);
+  C.closeThrough(s, at('2026-01-11'));
+  assert.equal(s.items[ws.id].carried, 0); // wasn't in last week, so didn't roll
+});
+
+test('day priority order', () => {
+  const s = fresh();
+  const a = mk(s, { kind: 'task', level: 'day', title: 'A' });
+  const b = mk(s, { kind: 'task', level: 'day', title: 'B' });
+  const c = mk(s, { kind: 'task', level: 'day', title: 'C' });
+  assert.deepEqual(C.sortByDayOrder(s, '2026-01-05', [a, b, c]).map(x => x.title), ['A', 'B', 'C']);
+  C.setDayOrder(s, '2026-01-05', [c.id, a.id]);
+  assert.deepEqual(C.sortByDayOrder(s, '2026-01-05', [a, b, c]).map(x => x.title), ['C', 'A', 'B']);
+  C.closeThrough(s, at('2026-01-06'));
+  assert.ok(!s.order['2026-01-05']);
 });

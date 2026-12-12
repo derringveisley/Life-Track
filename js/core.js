@@ -404,7 +404,8 @@ export function moveTask(state, id, dest, now = new Date()) {
     if (par && (par.status !== 'active' || !validParent(state, 'task', 'week', par.id))) it.parentId = null;
     label = 'This week';
   } else {
-    if (!dest || dest <= today) throw new Error('Pick a later day');
+    if (!dest || dest < today) throw new Error('Pick today or a later day');
+    if (dest === from) throw new Error('It’s already on that day');
     it.period = dest;
     label = periodLabel('day', dest);
   }
@@ -421,9 +422,79 @@ export function moveTask(state, id, dest, now = new Date()) {
   return it;
 }
 
+// ---------- reschedule (the second box on a row) ----------
+// target: { level: 'day', day } | { level: 'week', pk } | { level: 'quarter', pk }
+// Returns the list of allowed target levels for an item (empty = can't reschedule).
+export function rescheduleLevels(state, it) {
+  if (!it || it.src || it.status !== 'active') return [];
+  if (it.kind === 'sub') return ['day', it.level];
+  if (it.kind !== 'task') return [];
+  if (it.recur) return it.level === 'day' ? [] : ['day'];
+  return ['day', 'week', 'quarter'];
+}
+
+export function reschedule(state, id, target, now = new Date()) {
+  const it = state.items[id];
+  const today = dayKey(now);
+  if (!target || !rescheduleLevels(state, it).includes(target.level)) throw new Error('Can’t move this there');
+  const curPk = lvl => periodKey(lvl, today);
+  // planning (stays at its level): weekly/quarterly items onto a day in a period they can be in
+  if (target.level === 'day' && isPlannable(it)) {
+    const day = target.day;
+    if (!day || day < today) throw new Error('Pick today or a later day');
+    if (it.kind === 'sub' || it.recur || periodKey(it.level, day) === it.period) return { planned: planItem(state, id, day, now) };
+    // a one-off weekly/quarterly task moved to a day in another period: move the task there, then plan it
+    moveToPeriod(state, it, it.level, periodKey(it.level, day), today);
+    return { planned: planItem(state, id, day, now) };
+  }
+  if (target.level === 'day') return { moved: moveTask(state, id, target.day, now) };
+  const pk = target.pk;
+  if (!pk || pk < curPk(target.level)) throw new Error('Pick this ' + target.level + ' or a later one');
+  if (it.kind === 'sub' && target.level !== it.level) throw new Error('Sub-goals keep their level');
+  if (it.level === target.level && it.period === pk) throw new Error('It’s already there');
+  const linkLost = moveToPeriod(state, it, target.level, pk, today);
+  return { moved: it, linkLost };
+}
+
+// Move a one-off task or sub-goal to `level`/`pk`. Records "Moved" when it leaves a current period.
+function moveToPeriod(state, it, level, pk, today) {
+  const fromLevel = it.level, from = it.period;
+  const wasCurrent = from === periodKey(fromLevel, today);
+  let linkLost = null;
+  if (wasCurrent) {
+    const label = level === 'week' && pk === periodKey('week', today) ? 'This week' : periodLabel(level, pk);
+    addRecord(state, it, { status: 'moved', day: today, pk: from, movedTo: label });
+  }
+  delete it.plan;
+  it.level = level;
+  it.period = pk;
+  if (it.kind === 'task') {
+    const par = parent(state, it);
+    if (par && (par.status !== 'active' || !validParent(state, 'task', level, par.id))) { linkLost = par.title; it.parentId = null; }
+    if (it.sched) {
+      if (it.calEventId) queueCal(state, { op: 'delete', itemId: it.id, eventId: it.calEventId });
+      it.sched = null; it.calEventId = null;
+    }
+  }
+  if (it.kind === 'sub') state.dirty[`layout|${(rootGoal(state, it) || it).id}`] = true;
+  return linkLost;
+}
+
+// ---------- priority order within a day ----------
+export function setDayOrder(state, day, ids) {
+  if (!state.order) state.order = {};
+  state.order[day] = ids.filter(x => typeof x === 'string');
+}
+export function sortByDayOrder(state, day, items) {
+  const ord = (state.order && state.order[day]) || [];
+  const pos = id => { const i = ord.indexOf(id); return i < 0 ? 1e6 : i; };
+  return [...items].sort((a, b) => pos(a.id) - pos(b.id) || a.createdAt.localeCompare(b.createdAt));
+}
+
 // Everything recorded on a day (for looking back).
+export const SHEET_ONLY = new Set(['planmissed']);
 export function recordsOn(state, day) {
-  return Object.values(state.records).filter(r => r.day === day)
+  return Object.values(state.records).filter(r => r.day === day && !SHEET_ONLY.has(r.status))
     .sort((a, b) => ((a.at || '~') + a.id).localeCompare((b.at || '~') + b.id));
 }
 
@@ -577,7 +648,15 @@ function addPrompt(state, p) {
 }
 
 function closeDay(state, d) {
+  if (state.order) delete state.order[d];
   for (const it of Object.values(state.items)) {
+    // planned onto this day but not done: recorded on the sheet only (the app keeps it open)
+    if (it.plan && it.plan.day === d && isPlannable(it) && !it.plan.missed) {
+      const open = it.kind === 'task' && it.recur
+        ? (it.status === 'active' || (it.endedDay && it.endedDay > d)) && !(it.plan.pk && instanceRecord(state, it, it.plan.pk) && instanceRecord(state, it, it.plan.pk).day <= d)
+        : (it.status === 'active' || (it.status === 'done' && it.doneDay > d) || (it.status === 'dropped' && it.closedDay > d));
+      if (open) { addRecord(state, it, { status: 'planmissed', day: d, pk: it.plan.pk || it.period }); it.plan.missed = true; }
+    }
     if (it.kind === 'task' && it.level === 'day') {
       if (it.recur) {
         // isDueOn already excludes days on/after endedDay (dropped/ended items)
@@ -806,6 +885,7 @@ export function recordLine(r) {
   switch (r.status) {
     case 'done': return `${r.title} ✓ ${typeof r.value === 'number' ? `${r.value}${r.unit ? ' ' + r.unit : ''} ` : ''}${t}`.trim();
     case 'missed': return `${r.title} ✗`;
+    case 'planmissed': return `${r.title} ✗ (planned)`;
     case 'dropped': return `${r.title} — Dropped`;
     case 'moved': return `${r.title} — Moved → ${r.movedTo}${carried}`;
     case 'waitlonger': return `${r.title} — ${r.movedTo}`;

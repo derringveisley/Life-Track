@@ -215,8 +215,33 @@ await page.getByRole('button', { name: 'Back to today' }).click();
 await fabToday();
 await fill('#fTitle', 'Mail letter');
 await add();
-await page.getByRole('button', { name: 'Options for Mail letter' }).click();
-await sheetBtn0('Move to this week (no set day)').click();
+await fabToday();
+await fill('#fTitle', 'Water plants');
+await add();
+await fabToday();
+await fill('#fTitle', 'Pay rent');
+await add();
+// drag "Pay rent" (last) to the top of today's tasks: hold, then move up
+const order = async () => page.locator('#view ul.reorder > li .t').allTextContents();
+const before = await order();
+assert.equal(before[before.length - 1], 'Pay rent');
+await page.evaluate(async () => {
+  const ul = document.querySelector('#view ul.reorder');
+  const li = [...ul.children].find(x => x.textContent.includes('Pay rent'));
+  const r = li.getBoundingClientRect(), top = ul.getBoundingClientRect().top;
+  const mk = y => new Touch({ identifier: 7, target: li.querySelector('.t'), clientX: r.left + 120, clientY: y });
+  li.querySelector('.t').dispatchEvent(new TouchEvent('touchstart', { touches: [mk(r.top + 20)], changedTouches: [mk(r.top + 20)], bubbles: true }));
+  await new Promise(res => setTimeout(res, 450));
+  for (let y = r.top + 20; y > top - 10; y -= 12) document.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(y)], changedTouches: [mk(y)], bubbles: true, cancelable: true }));
+  document.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(top)], bubbles: true }));
+});
+await page.waitForTimeout(500);
+assert.equal((await order())[0], 'Pay rent');
+// reschedule box: Mail letter → this week
+await page.getByRole('button', { name: 'Reschedule Mail letter' }).click();
+await page.waitForSelector('#sheet:not([hidden])');
+await shot('13-resched');
+await sheetBtn0('This week').click();
 await page.waitForSelector('.sec:has-text("Still this week") >> text=Mail letter');
 // week view shows the week; last week shows what happened
 await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
@@ -242,7 +267,7 @@ await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 await page.waitForTimeout(400);
 if (await page.locator('#sheet:not([hidden])').count()) await page.click('#sheet [data-close].icon-btn');
 await page.getByRole('button', { name: 'Back to today' }).click().catch(() => {});
-await page.waitForSelector('.sec:has-text("Planned for today") >> text=Call grandma');
+await page.waitForSelector('.sec:has-text("Tasks") ul.reorder >> text=Call grandma');
 await page.getByRole('button', { name: 'Complete Call grandma' }).click();
 await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
 await page.waitForSelector('.sec:has-text("This week, any day") .row.done:has-text("Call grandma")');

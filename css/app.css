@@ -193,3 +193,13 @@ a { color: var(--cobalt); }
 .day-sec .sec-h .link:last-child:not(:first-child) { color: var(--cobalt); font-size: 22px; padding: 0 6px; }
 .day-sec.now .sec-h .link:first-child { color: var(--cobalt); }
 .muted.small, p.small { font-size: 14px; margin: 2px 0 6px; }
+
+/* reschedule box (second box on a row) */
+.resched { flex: none; width: 30px; height: 30px; margin: -3px 0 0; border-radius: 8px; border: 2px solid color-mix(in srgb, var(--muted) 55%, transparent); background: transparent; color: var(--muted); display: grid; place-items: center; padding: 0; }
+.resched:active { background: var(--paper); color: var(--ink); }
+.row .more { margin-left: -6px; }
+
+/* drag to reorder */
+ul.reorder > li.row { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+ul.reorder > li.row.dragging { position: relative; z-index: 5; background: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); border-radius: 12px; transition: box-shadow .15s; }
+ul.dragging-list { overflow: visible; }
