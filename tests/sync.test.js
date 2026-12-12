@@ -119,3 +119,16 @@ test('drag in Google Calendar moves the task on next sync', async () => {
   await S.syncOnce(s, conn, now, f.transport);
   assert.deepEqual(s.items[t.id].sched, { date: '2026-01-05', time: '16:00', dur: 45 });
 });
+
+test('an empty app never overwrites the sheet backup (fresh install before Restore)', async () => {
+  const f = fakeScript();
+  const conn = { url: 'u', secret: (await S.pair('u', f.transport)).secret };
+  const full = C.newState('2026-01-05');
+  C.createItem(full, { kind: 'task', level: 'day', title: 'Keep me' }, at('2026-01-05'));
+  await S.syncOnce(full, conn, at('2026-01-05', 10), f.transport);
+  assert.match(f.sheet.backup, /Keep me/);
+  const empty = C.newState('2026-01-06');
+  await S.syncOnce(empty, conn, at('2026-01-06', 10), f.transport);
+  assert.match(f.sheet.backup, /Keep me/);
+  assert.equal(Object.keys((await S.restore(conn, f.transport)).items).length, 1);
+});

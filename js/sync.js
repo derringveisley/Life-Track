@@ -161,7 +161,9 @@ export async function syncOnce(state, conn, now = new Date(), transport = httpTr
     cells.sort((a, b) => a.day.localeCompare(b.day));
     const backup = JSON.stringify(backupState(state));
     const op = { op: 'sheetSync', tabs: allTabs, layouts, cells, traits };
-    if (backup !== state.sheet.lastBackup) op.backup = backup;
+    // Never overwrite the sheet's backup with an empty app (e.g. a fresh install before Restore).
+    const hasData = Object.keys(state.items || {}).length || Object.keys(state.records || {}).length;
+    if (hasData && backup !== state.sheet.lastBackup) op.backup = backup;
     const [r] = await call([op]);
     if (!r.ok) throw new Error(r.error);
     state.sheet.initialized = true;

@@ -851,6 +851,21 @@ function viewSettings() {
         setSetting('conn', conn);
         setSync('idle', 'Connected');
         toast('Connected to ' + (p.sheetName || 'your sheet'));
+        // A fresh install connecting to a sheet that already has data: offer to restore before any sync.
+        if (!Object.keys(state.items).length && !Object.keys(state.records).length) {
+          let data = null;
+          try { data = await S.restore(conn); } catch (_) { data = null; }
+          if (data && data.items && Object.keys(data.items).length) {
+            const n = Object.keys(data.items).length;
+            if (await confirmSheet('Restore your data?', `This sheet has a backup with ${n} item${n === 1 ? '' : 's'}. Restore it to this phone?`, 'Restore')) {
+              state = data;
+              state.sheet = { ...(data.sheet || {}), lastBackup: null };
+              C.closeThrough(state, now());
+              await save();
+              toast('Restored');
+            }
+          }
+        }
         render();
         runSync();
       } catch (e) {
@@ -892,7 +907,7 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v1'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v2'));
   return wrap;
 }
 
