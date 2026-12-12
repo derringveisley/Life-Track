@@ -1,5 +1,5 @@
 // Offline support: cache the app shell; never touch Google requests.
-const CACHE = 'goals-v7';
+const CACHE = 'goals-v8';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/core.js', 'js/dates.js', 'js/store.js', 'js/sync.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
