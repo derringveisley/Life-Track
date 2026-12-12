@@ -40,7 +40,7 @@ Tab bar: Schedule · Goals · Traits · Tasks · Gets.
   - Repeating weekly/quarterly task → plan this period's instance on a day. Repeating daily and calendar
     tasks have no reschedule box.
   - Moving out of a current period is recorded as Moved on the sheet; not counted as carried.
-- **Logo**: white train tracks leading to a train front, on green.
+- **Logo**: a green locomotive at an angle on a long white-background track, inside a green ring.
 
 ## Periods
 - Day ends at local midnight (device clock).
