@@ -993,6 +993,7 @@ function viewSettings() {
   wrap.append(sec('Daily check-in', null, h('div', { class: 'card' },
     h('div', { class: 'field', style: 'margin:0' }, h('label', { for: 'checkinTime' }, 'Ask for goal progress from'), ciIn,
       h('p', { class: 'hint' }, 'From this time, Schedule asks where you are on each goal. If you miss a day, it asks about yesterday the next time you open the app.')))));
+  wrap.append(remindersSection());
   wrap.append(sec('Your data', null, h('div', { class: 'card' },
     h('p', { style: 'margin-top:0' }, 'Everything is stored on this phone and backed up to a hidden tab in your sheet each sync.'),
     h('div', { class: 'btn-row' },
@@ -1002,8 +1003,26 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v3'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v4'));
   return wrap;
+}
+
+function remindersSection() {
+  const r = C.remindSettings(state);
+  const set = ch => act(() => { state.meta.remind = { ...C.remindSettings(state), ...ch }; });
+  const sel = (id, val, opts, key, label) => h('select', { class: 'input', id, 'aria-label': label, style: 'max-width:170px', onchange: e => set({ [key]: +e.target.value }) },
+    opts.map(([v, l]) => h('option', { value: v, selected: v === val ? true : null }, l)));
+  const time = (id, val, key, label) => h('input', { class: 'input', type: 'time', id, value: val, 'aria-label': label, style: 'max-width:140px', onchange: e => { if (e.target.value) set({ [key]: e.target.value }); } });
+  return sec('Reminders', null, h('div', { class: 'card' },
+    h('label', { class: 'switch' }, h('span', { class: 'lab', style: 'margin:0' }, 'Phone reminders (Google Calendar)'),
+      h('input', { type: 'checkbox', id: 'remOn', checked: r.on ? true : null, onchange: e => set({ on: e.target.checked }) })),
+    r.on ? h('div', null,
+      h('div', { class: 'field' }, h('label', { for: 'remBefore' }, 'Scheduled tasks: alert'),
+        sel('remBefore', r.before, [[0, 'At start time'], [5, '5 min before'], [10, '10 min before'], [15, '15 min before'], [30, '30 min before'], [60, '1 hour before']], 'before', 'Alert before scheduled tasks')),
+      h('div', { class: 'field' }, h('label', { for: 'remEvery' }, 'Unscheduled tasks not done yet: remind every'),
+        sel('remEvery', r.every, [[1, '1 hour'], [2, '2 hours'], [3, '3 hours'], [4, '4 hours'], [6, '6 hours']], 'every', 'Remind every'),
+        h('div', { class: 'inline', style: 'margin-top:8px' }, h('span', { class: 'muted' }, 'from'), time('remFrom', r.from, 'from', 'Reminders start'), h('span', { class: 'muted' }, 'to'), time('remTo', r.to, 'to', 'Reminders end')))) : null,
+    h('p', { class: 'hint' }, 'Reminders are Google Calendar alerts: scheduled tasks on your “Goals” calendar, and a “Life Track reminders” calendar listing what’s left. Install the Google Calendar app and allow its notifications. They update each time the app syncs, so a task you check off while offline may still be listed.')));
 }
 
 async function doRestore() {

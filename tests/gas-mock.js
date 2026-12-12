@@ -62,7 +62,7 @@ export function loadGas() {
       id, name, events,
       getId: () => id, getTimeZone: () => 'America/Chicago', isHidden: () => false,
       getEvents: (s, e) => Object.values(events).filter(ev => ev.start < e && ev.end > s).map(wrapEv),
-      createEvent: (t, s, e) => { const ev = { id: 'E' + ++evn, title: t, start: s, end: e }; events[ev.id] = ev; return wrapEv(ev); },
+      createEvent: (t, s, e, opt) => { const ev = { id: 'E' + ++evn, title: t, start: s, end: e, desc: opt && opt.description, alerts: null }; events[ev.id] = ev; return wrapEv(ev); },
       createEventSeries: (t, s, e, rec) => { const ev = { id: 'S' + ++evn, title: t, start: s, end: e, rec, series: true }; events[ev.id] = ev; return wrapSer(ev); },
       getEventById: id2 => events[id2] && !events[id2].series ? wrapEv(events[id2]) : null,
       getEventSeriesById: id2 => events[id2] && events[id2].series ? wrapSer(events[id2]) : null,
@@ -71,8 +71,9 @@ export function loadGas() {
       getId: () => ev.id, getTitle: () => ev.title, isAllDayEvent: () => !!ev.allDay, isRecurringEvent: () => !!ev.series,
       getStartTime: () => ev.start, getEndTime: () => ev.end, getMyStatus: () => ev.status || 'YES', getEventType: () => ev.type || 'DEFAULT',
       setTitle: t => { ev.title = t; }, setTime: (s, e) => { ev.start = s; ev.end = e; }, deleteEvent: () => { delete events[ev.id]; },
+      removeAllReminders: () => { ev.alerts = []; }, addPopupReminder: m => { (ev.alerts = ev.alerts || []).push(m); },
     });
-    const wrapSer = ev => ({ getId: () => ev.id, setTitle: t => { ev.title = t; }, setRecurrence: (r, s, e) => { ev.rec = r; ev.start = s; ev.end = e; }, deleteEventSeries: () => { delete events[ev.id]; } });
+    const wrapSer = ev => ({ getId: () => ev.id, removeAllReminders: () => { ev.alerts = []; }, addPopupReminder: m => { (ev.alerts = ev.alerts || []).push(m); }, setTitle: t => { ev.title = t; }, setRecurrence: (r, s, e) => { ev.rec = r; ev.start = s; ev.end = e; }, deleteEventSeries: () => { delete events[ev.id]; } });
     cals[id] = cal; return cal;
   };
   mkCal('me@gmail.com', 'Me');
@@ -96,6 +97,7 @@ export function loadGas() {
       newRecurrence: () => { const rec = { rules: [] }; for (const m of ['addWeeklyRule', 'addDailyRule', 'addMonthlyRule']) rec[m] = () => { const r = ruleObj(); r.kind = m; rec.rules.push(r); return r; }; return rec; },
       Weekday: { SUNDAY: 'SU', MONDAY: 'MO', TUESDAY: 'TU', WEDNESDAY: 'WE', THURSDAY: 'TH', FRIDAY: 'FR', SATURDAY: 'SA' },
       GuestStatus: { NO: 'NO' },
+      Color: { GREEN: '10' },
     },
   };
   vm.createContext(ctx);

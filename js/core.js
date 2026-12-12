@@ -840,6 +840,52 @@ export function resolvePrompt(state, promptId, choice, now = new Date(), waitDay
   state.prompts.splice(idx, 1);
 }
 
+// ---------- reminders (Google Calendar) ----------
+
+export const REMIND_DEFAULTS = { on: true, every: 3, from: '09:00', to: '21:00', before: 10 };
+export const remindSettings = state => ({ ...REMIND_DEFAULTS, ...((state.meta && state.meta.remind) || {}) });
+
+const hm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+// Untimed, not-done items on a day's list (tasks and planned sub-goals). Calendar imports and
+// timed tasks are left out: their own calendar alerts cover them.
+export function nagItems(state, day) {
+  const seen = new Set(), out = [];
+  for (const it of [...tasksForDay(state, day), ...plannedFor(state, day)]) {
+    if (seen.has(it.id)) continue; seen.add(it.id);
+    if (it.src || it.time || (it.sched && it.sched.time)) continue;
+    const done = it.kind === 'sub' ? it.status === 'done' : isDoneOn(state, it, day);
+    if (!done) out.push(it);
+  }
+  return sortByDayOrder(state, day, out);
+}
+
+// Reminder events for `days` days from today: every N hours between from..to while anything is left.
+// Future days only know about what's planned now (repeating tasks, moved/planned items).
+export function nagPlan(state, now = new Date(), days = 3) {
+  const cfg = remindSettings(state);
+  const today = dayKey(now);
+  const out = [];
+  if (!cfg.on) return out;
+  const step = Math.max(1, Math.min(12, cfg.every | 0)) * 60;
+  const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+  for (let i = 0; i < days; i++) {
+    const day = addDays(today, i);
+    const items = nagItems(state, day);
+    if (!items.length) continue;
+    const names = items.map(it => it.title);
+    let title = `${names.length} to do: ${names.join(', ')}`;
+    if (title.length > 90) title = title.slice(0, 88).replace(/[,\s]+[^,]*$/, '') + '…';
+    const desc = names.map(n => '☐ ' + n).join('\n') + '\n\nOpen Life Track to check them off.';
+    for (let m = toMin(cfg.from); m <= toMin(cfg.to); m += step) {
+      const time = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+      if (day === today && time <= hm(now)) continue;
+      out.push({ day, time, title, desc });
+    }
+  }
+  return out;
+}
+
 // ---------- progress ----------
 
 // Manual progress: each yearly goal has {start, target, unit}; once a day you record where you are.

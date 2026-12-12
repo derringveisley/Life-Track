@@ -156,3 +156,14 @@ Tab order: one tab per yearly goal (creation order) · Traits · Tasks · Gets �
 
 ## Tabs
 Left to right: Goals, Schedule, Tasks, Gets, Traits. The app opens on Schedule.
+
+## Reminders (Google Calendar alerts)
+- Settings → Reminders (on by default). Needs the Google Calendar app with notifications allowed.
+- **Scheduled (timed) tasks**: their event on the "Goals" calendar gets a popup alert
+  (default 10 min before; choices: at start, 5, 10, 15, 30, 60 min). Done one-off tasks lose the alert.
+- **Unscheduled tasks not done yet** (today's list, incl. planned items; not calendar imports):
+  a separate "Life Track reminders" calendar gets a 5-minute event every N hours (default 3)
+  between a from/to time (default 9 AM–9 PM), titled "3 to do: …" with the list in the notes,
+  alert at start. Written for today + the next 2 days (future days list repeating/planned
+  items), rewritten on each sync when the list changes; nothing is left once all are done.
+- The reminder calendar is never imported back as tasks. Needs Apps Script version 2 (op `setNags`).

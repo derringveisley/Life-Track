@@ -153,10 +153,52 @@ test('calendar: Goals calendar created once; scheduled task event lifecycle; imp
   assert.deepEqual(imported.map(i => [i.title, i.period, i.time]), [['Dentist', '2026-01-06', '15:00']]);
   // second sync: no duplicate calendar
   await S.syncOnce(s, conn, now, transport);
-  assert.equal(Object.keys(g.cals).filter(k => k.startsWith('goals')).length, 1);
+  assert.equal(Object.values(g.cals).filter(c => c.name === 'Goals').length, 1);
+  assert.equal(Object.values(g.cals).filter(c => c.name === 'Life Track reminders').length, 1);
+  // timed events get a 10-minute alert by default
+  assert.deepEqual(ser.alerts, [10]);
+  assert.deepEqual(gc.events[s.items[o.id].calEventId].alerts, [10]);
   // drop the oil change → event deleted
   const oid = s.items[o.id].calEventId;
   C.dropItem(s, o.id, '2026-01-05');
   await S.syncOnce(s, conn, now, transport);
   assert.ok(!gc.events[oid]);
+});
+
+test('reminders: unscheduled tasks every 3 hours on their own calendar; never imported back as tasks', async () => {
+  const { g, transport } = setup();
+  const conn = { url: 'x', secret: (await S.pair('x', transport)).secret };
+  const s = C.newState('2026-01-05');
+  const now = at('2026-01-05', 10, 15);
+  const bank = C.createItem(s, { kind: 'task', level: 'day', title: 'Call the bank' }, now);
+  C.createItem(s, { kind: 'task', level: 'day', title: 'Stretch', recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] } }, now);
+  C.createItem(s, { kind: 'task', level: 'day', title: 'Dentist', sched: { date: '2026-01-05', time: '15:00', dur: 30 } }, now); // timed: own alert
+  await S.syncOnce(s, conn, now, transport);
+  const rc = Object.values(g.cals).find(c => c.name === 'Life Track reminders');
+  const evs = () => Object.values(rc.events).sort((a, b) => a.start - b.start);
+  // today: 12, 3, 6, 9 pm (9 am already passed); next 2 days: Stretch at 9, 12, 3, 6, 9
+  assert.deepEqual(evs().filter(e => e.start < at('2026-01-06', 0)).map(e => e.start.getHours()), [12, 15, 18, 21]);
+  assert.equal(evs()[0].title, '2 to do: Call the bank, Stretch');
+  assert.match(evs()[0].desc, /☐ Call the bank\n☐ Stretch/);
+  assert.deepEqual(evs()[0].alerts, [0]);
+  assert.equal(evs().filter(e => e.start >= at('2026-01-06', 0)).length, 10);
+  assert.equal(evs().filter(e => e.start >= at('2026-01-06', 0))[0].title, '1 to do: Stretch');
+  // reminder events are never imported as tasks
+  await S.syncOnce(s, conn, at('2026-01-05', 10, 20), transport);
+  assert.ok(!Object.values(s.items).some(i => i.src && /to do/.test(i.title)));
+  // check off the bank → today's reminders rewritten
+  C.checkOff(s, bank.id, at('2026-01-05', 11));
+  await S.syncOnce(s, conn, at('2026-01-05', 11), transport);
+  assert.equal(evs()[0].title, '1 to do: Stretch');
+  assert.equal(evs().length, 14);
+  // all done today → no more reminders today
+  C.checkOff(s, Object.values(s.items).find(i => i.title === 'Stretch').id, at('2026-01-05', 11, 5));
+  await S.syncOnce(s, conn, at('2026-01-05', 11, 6), transport);
+  assert.equal(evs().filter(e => e.start < at('2026-01-06', 0)).length, 0);
+  // turning reminders off clears them and removes alerts from timed events
+  s.meta.remind = { on: false };
+  await S.syncOnce(s, conn, at('2026-01-05', 11, 7), transport);
+  assert.equal(evs().length, 0);
+  const gc = g.cals[s.cal.goalsCalId];
+  assert.deepEqual(Object.values(gc.events)[0].alerts, []);
 });

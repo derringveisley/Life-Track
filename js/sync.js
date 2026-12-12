@@ -51,6 +51,16 @@ const localIso = (day, hhmm = '00:00') => {
   return d.toISOString();
 };
 
+// Minutes-before alert for a timed task's event (null = none: reminders off, or a one-off already done).
+export function remindMinutes(state, it) {
+  const cfg = C.remindSettings(state);
+  if (!cfg.on) return null;
+  if (!it.recur && it.status === 'done') return null;
+  return Math.max(0, cfg.before | 0);
+}
+
+function nagSig(plan, cfg) { return JSON.stringify([cfg.on, plan.map(e => [e.day, e.time, e.title])]); }
+
 function eventPayload(state, it) {
   const s = it.sched;
   let date = s.date || dayKey(new Date());
@@ -59,6 +69,7 @@ function eventPayload(state, it) {
   const op = {
     op: 'upsertEvent', eventId: it.calEventId || null,
     title: (it.status === 'done' ? '✓ ' : '') + it.title, start, end, recur: null,
+    remind: remindMinutes(state, it),
   };
   if (it.recur) {
     op.recur = { ...it.recur };
@@ -79,6 +90,13 @@ export async function syncOnce(state, conn, now = new Date(), transport = httpTr
   // --- 1. calendar: ensure Goals calendar, push queued ops, pull events ---
   const ops = [];
   if (!state.cal.goalsCalId) ops.push({ op: 'ensureCalendar', name: 'Goals' });
+  // reminder setting changed (or first time): re-send every timed event so its alert matches
+  const cfg = C.remindSettings(state);
+  const alertKey = cfg.on ? String(cfg.before) : 'off';
+  if (state.cal.alertKey !== alertKey) {
+    for (const it of Object.values(state.items)) if (it.sched && it.calEventId && !state.calOps.some(o => o.itemId === it.id)) C.queueCal(state, { op: 'upsert', itemId: it.id });
+    state.cal.alertKey = alertKey;
+  }
   const pending = state.calOps.slice();
   for (const o of pending) {
     const it = state.items[o.itemId];
@@ -90,7 +108,14 @@ export async function syncOnce(state, conn, now = new Date(), transport = httpTr
   const goalsTo = addDays(today, 180);
   ops.push({ op: 'listEvents', from: localIso(today), to: localIso(addDays(importTo, 1)) });
   ops.push({ op: 'listGoalEvents', from: localIso(today), to: localIso(addDays(goalsTo, 1)) });
-  const sendOps = ops.filter(o => o.op !== 'noop').map(({ _ref, ...rest }) => rest);
+  // every-few-hours reminders for unscheduled tasks: replace the reminder calendar's events (today + 2 days)
+  const plan = C.nagPlan(state, now, 3);
+  const sig = nagSig(plan, cfg) + '|' + today;
+  if (sig !== state.cal.nagSig) {
+    ops.push({ op: 'setNags', name: 'Life Track reminders', from: localIso(today), to: localIso(addDays(today, 3)),
+      events: plan.map(e => ({ start: localIso(e.day, e.time), title: e.title, desc: e.desc })), _sig: sig });
+  }
+  const sendOps = ops.filter(o => o.op !== 'noop').map(({ _ref, _sig, ...rest }) => rest);
   const res = await call(sendOps);
   let ri = 0;
   const errors = [];
@@ -114,6 +139,11 @@ export async function syncOnce(state, conn, now = new Date(), transport = httpTr
     if (o.op === 'deleteEvent') { if (r.ok) removeOp(state, o._ref); else errors.push(r.error); continue; }
     if (o.op === 'listEvents') {
       if (r.ok) summary.imported = C.importEvents(state, r.data.events, today, importTo, now); else errors.push(r.error);
+      continue;
+    }
+    if (o.op === 'setNags') {
+      if (r.ok) { state.cal.nagSig = o._sig; summary.nags = o.events.length; }
+      else errors.push(/Unknown op/.test(r.error) ? 'Update the Apps Script in your sheet to turn on reminders' : r.error);
       continue;
     }
     if (o.op === 'listGoalEvents') {

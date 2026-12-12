@@ -8,7 +8,7 @@
  * To pair a new phone: run resetPairing() once from the editor, then connect again.
  */
 
-const VERSION = 1;
+const VERSION = 2;
 const SS = SpreadsheetApp.getActive();
 const PROPS = PropertiesService.getDocumentProperties();
 const KEY_ROW = 1, BANNER_ROW = 2, HEADER_ROW = 3, FIRST_DATA_ROW = 4;
@@ -90,11 +90,11 @@ const OPS = {
   // Events from every calendar except holidays/birthdays/hidden and the Goals calendar.
   listEvents(o) {
     const start = new Date(o.from), end = new Date(o.to);
-    const goalsId = PROPS.getProperty('goalsCalId');
+    const goalsId = PROPS.getProperty('goalsCalId'), nagId = PROPS.getProperty('nagCalId');
     const out = [];
     CalendarApp.getAllCalendars().forEach(cal => {
       const id = cal.getId();
-      if (id === goalsId) return;
+      if (id === goalsId || id === nagId) return;
       if (/#holiday@|#contacts@|addressbook#/.test(id)) return;
       try { if (cal.isHidden()) return; } catch (e) { }
       const tz = cal.getTimeZone();
@@ -133,15 +133,30 @@ const OPS = {
       const rec = buildRecurrence(o.recur);
       if (o.eventId) {
         const ser = cal.getEventSeriesById(o.eventId);
-        if (ser) { ser.setTitle(o.title); ser.setRecurrence(rec, s, en); return { eventId: o.eventId }; }
+        if (ser) { ser.setTitle(o.title); ser.setRecurrence(rec, s, en); setAlert(ser, o.remind); return { eventId: o.eventId }; }
       }
-      return { eventId: cal.createEventSeries(o.title, s, en, rec).getId() };
+      const ns = cal.createEventSeries(o.title, s, en, rec); setAlert(ns, o.remind);
+      return { eventId: ns.getId() };
     }
     if (o.eventId) {
       const ev = cal.getEventById(o.eventId);
-      if (ev) { ev.setTitle(o.title); ev.setTime(s, en); return { eventId: o.eventId }; }
+      if (ev) { ev.setTitle(o.title); ev.setTime(s, en); setAlert(ev, o.remind); return { eventId: o.eventId }; }
     }
-    return { eventId: cal.createEvent(o.title, s, en).getId() };
+    const ne = cal.createEvent(o.title, s, en); setAlert(ne, o.remind);
+    return { eventId: ne.getId() };
+  },
+
+  // Replace the reminder calendar's events in [from, to) with o.events [{start, title, desc}].
+  // Each is a 5-minute event with a notification at its start.
+  setNags(o) {
+    const cal = nagCal(o.name || 'Life Track reminders');
+    cal.getEvents(new Date(o.from), new Date(o.to)).forEach(ev => { try { ev.deleteEvent(); } catch (e) { } });
+    (o.events || []).slice(0, 60).forEach(e => {
+      const s = new Date(e.start);
+      const ev = cal.createEvent(e.title, s, new Date(s.getTime() + 5 * 60000), { description: e.desc || '' });
+      setAlert(ev, 0);
+    });
+    return { count: Math.min(60, (o.events || []).length) };
   },
 
   deleteEvent(o) {
@@ -198,6 +213,23 @@ const OPS = {
     return { backup: vals.join('') };
   },
 };
+
+// Popup alert `min` minutes before; null/undefined = leave the event without alerts.
+function setAlert(ev, min) {
+  if (min === undefined) return; // older app: don't touch
+  try { ev.removeAllReminders(); if (min !== null) ev.addPopupReminder(Math.max(0, Math.min(40320, min | 0))); } catch (e) { }
+}
+
+function nagCal(name) {
+  const id = PROPS.getProperty('nagCalId');
+  let cal = id ? CalendarApp.getCalendarById(id) : null;
+  if (!cal) {
+    const found = CalendarApp.getOwnedCalendarsByName(name);
+    cal = found.length ? found[0] : CalendarApp.createCalendar(name, { color: CalendarApp.Color.GREEN });
+    PROPS.setProperty('nagCalId', cal.getId());
+  }
+  return cal;
+}
 
 function goalsCal() {
   const id = PROPS.getProperty('goalsCalId');

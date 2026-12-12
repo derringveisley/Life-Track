@@ -28,6 +28,7 @@ function fakeScript() {
           if (o.backup) sheet.backup = o.backup;
           return { ok: true, data: { sheetUrl: 'https://sheet' } };
         case 'restore': return { ok: true, data: { backup: sheet.backup } };
+        case 'setNags': sheet.nags = o.events; return { ok: true, data: { count: o.events.length } };
       }
       return { ok: false, error: 'unknown' };
     });
