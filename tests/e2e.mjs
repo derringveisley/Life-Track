@@ -48,6 +48,9 @@ await page.goto('http://localhost:8765/index.html#goals');
 await fab();
 await sheetBtn('Goal').click();
 await fill('#fTitle', 'Lose 20 lb');
+await fill('input[aria-label="Starting number"]', '200');
+await fill('input[aria-label="Target number"]', '180');
+await fill('input[aria-label="Unit"]', 'lb');
 await add();
 await page.click('a.card');
 await page.getByRole('button', { name: '+ Sub-goal' }).click();
@@ -118,12 +121,29 @@ await page.waitForTimeout(300);
 const names = gas.ss.getSheets().map(s => s.name);
 assert.deepEqual(names, ['Lose 20 lb', 'Traits', 'Tasks', 'Gets', '_backup']);
 const goalTab = gas.ss.getSheetByName('Lose 20 lb').grid;
-assert.equal(goalTab[2].join('|'), 'Date|Direct|(direct)|Run every day');
-assert.match(goalTab[3][1], /^Weigh-in ✓ 182\.4 lb 8:00am$/);
-assert.match(goalTab[3][3], /^15-min run ✓ 8:00am$/);
+assert.equal(goalTab[2].join('|'), 'Date|Progress|Direct|(direct)|Run every day');
+assert.match(goalTab[3][2], /^Weigh-in ✓ 182\.4 lb 8:00am$/);
+assert.match(goalTab[3][4], /^15-min run ✓ 8:00am$/);
 const goalsCal = Object.values(gas.cals).find(c => c.name === 'Goals');
 assert.ok(goalsCal, 'Goals calendar created');
 assert.deepEqual(Object.values(goalsCal.events).map(e => e.title), ['Dentist']);
+
+// evening check-in: no card in the morning, card after 8 PM
+assert.equal(await page.locator('.checkin').count(), 0);
+await page.clock.setFixedTime(T('2026-01-05T20:30:00-06:00'));
+await page.goto('http://localhost:8765/index.html#today');
+await page.waitForSelector('.checkin');
+await page.locator('.checkin input').fill('198');
+await shot('03b-checkin');
+await page.locator('.checkin').getByRole('button', { name: 'Save' }).click();
+await toastWait('Progress saved');
+assert.equal(await page.locator('.checkin').count(), 0);
+await page.click('#syncBtn');
+await page.waitForFunction(() => document.querySelector('#syncBtn').textContent === 'Synced');
+await page.waitForTimeout(300);
+assert.equal(gas.ss.getSheetByName('Lose 20 lb').grid[3][1], '198 lb · 10%');
+// tab order
+assert.deepEqual(await page.locator('.tabs a').allTextContents(), ['◆Goals', '●Schedule', '✓Tasks', '■Gets', '✦Traits']);
 
 // next day (Tuesday): review for Dentist + Call the bank (Milk was got)
 await page.clock.setFixedTime(T('2026-01-06T07:30:00-06:00'));
@@ -163,11 +183,12 @@ await page.goto('http://localhost:8765/index.html#goals');
 await page.click('a.card');
 await page.waitForSelector('.fig svg circle');
 await shot('06-goal-after-week');
-await page.locator('.fig').scrollIntoViewIfNeeded();
+await page.locator('.fig').first().scrollIntoViewIfNeeded();
 await page.evaluate(() => window.scrollBy(0, 120));
 await shot('06b-chart');
 const pct = await page.locator('.card .pct strong').textContent();
 console.log('goal progress:', pct);
+assert.equal(pct, '10%');
 
 // gets waiting countdown
 await page.goto('http://localhost:8765/index.html#gets');

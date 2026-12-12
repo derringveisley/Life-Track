@@ -208,21 +208,44 @@ test('dropped weekly repeat mid-week is not also recorded missed', () => {
   assert.equal(Object.values(s.records).filter(r => r.itemId === meal.id).length, 1);
 });
 
-test('progress = (subs done + instances done) / (subs + instances due)', () => {
+test('goal progress is manual: start → target, one entry per day, plus a task tally', () => {
   const s = fresh();
-  const g = mk(s, { kind: 'goal', level: 'year', title: 'Lose 20 lb' });
-  const q1 = mk(s, { kind: 'sub', level: 'quarter', title: 'A', parentId: g.id });
-  mk(s, { kind: 'sub', level: 'quarter', title: 'B', parentId: g.id });
-  const run = mk(s, { kind: 'task', level: 'day', title: 'Run', parentId: q1.id, recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] } });
+  assert.throws(() => mk(s, { kind: 'goal', level: 'year', title: 'X', track: { start: 5, target: 5 } }), /different/);
+  const g = mk(s, { kind: 'goal', level: 'year', title: 'Lose 20 lb', track: { start: 200, target: 180, unit: 'lb' } });
+  const plain = mk(s, { kind: 'goal', level: 'year', title: 'Learn piano' });
+  const run = mk(s, { kind: 'task', level: 'day', title: 'Run', parentId: g.id, recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] } });
   C.checkOff(s, run.id, at('2026-01-05'));
-  C.closeThrough(s, at('2026-01-06'));
-  C.checkOff(s, run.id, at('2026-01-06'));
-  C.closeThrough(s, at('2026-01-08')); // Jan 7 missed
-  C.checkOff(s, q1.id, at('2026-01-08'));
-  const p = C.goalProgress(s, g.id, '2026');
-  // subs: 1/2, runs: Jan5 ✓ Jan6 ✓ Jan7 ✗ → 2/3 ; total 3/5
-  assert.deepEqual([p.done, p.total, p.pct], [3, 5, 60]);
-  assert.equal(C.goalProgress(s, g.id, '2027').total, 1); // B still active counts; restarts
+  C.closeThrough(s, at('2026-01-07')); // Jan 6 missed — doesn't affect the bar
+  let p = C.goalProgress(s, g.id, '2026');
+  assert.deepEqual([p.pct, p.value, p.tasksDone], [0, null, 1]);
+  // due: tracked goals only, from the day they exist
+  assert.deepEqual(C.progressDue(s, '2026-01-05').map(x => x.id), [g.id]);
+  assert.deepEqual(C.progressDue(s, '2026-01-04'), []);
+  C.recordProgress(s, g.id, '2026-01-05', 198, at('2026-01-05', 20));
+  C.recordProgress(s, g.id, '2026-01-06', 194, at('2026-01-07', 8)); // catch-up for yesterday
+  C.recordProgress(s, g.id, '2026-01-06', 195, at('2026-01-07', 9)); // overwrite same day
+  assert.equal(C.progressSeries(s, g.id).length, 2);
+  p = C.goalProgress(s, g.id, '2026');
+  assert.deepEqual([p.pct, p.value, p.day], [25, 195, '2026-01-06']);
+  assert.equal(C.progressDue(s, '2026-01-06').length, 0);
+  assert.throws(() => C.recordProgress(s, g.id, '2026-01-08', 190, at('2026-01-07')), /future/);
+  assert.throws(() => C.recordProgress(s, plain.id, '2026-01-07', 1, at('2026-01-07')), /start and target/);
+  // past target clamps; going the wrong way is 0
+  assert.equal(C.progressPct(g.track, 170), 100);
+  assert.equal(C.progressPct(g.track, 205), 0);
+  assert.equal(C.progressPct({ start: 0, target: 12 }, 3), 25); // counting up works too
+  // sheet: Progress column, hidden from day lists in the app
+  const r = s.records[C.progressId(g.id, '2026-01-06')];
+  assert.equal(C.recordLine(r), '195 lb · 25%');
+  assert.ok(s.dirty[`${g.id}|2026-01-06|progress`]);
+  assert.equal(C.recordsOn(s, '2026-01-06').filter(x => x.status === 'progress').length, 0);
+  // clearing removes the entry
+  C.recordProgress(s, g.id, '2026-01-05', '', at('2026-01-07'));
+  assert.equal(C.progressSeries(s, g.id).length, 1);
+  // skip
+  C.skipProgress(s, '2026-01-07');
+  assert.ok(C.progressSkipped(s, '2026-01-07'));
+  assert.ok(!C.progressSkipped(s, '2026-01-06'));
 });
 
 test('waiting gets: timer expiry prompts; no = decided against', () => {
@@ -288,9 +311,10 @@ test('sheet layout and cell text', () => {
   const w2 = mk(s, { kind: 'sub', level: 'week', title: 'Meal prep', parentId: g.id });
   const run = mk(s, { kind: 'task', level: 'day', title: '15-min run', parentId: w1.id });
   const L = C.goalLayout(s, g.id);
-  assert.deepEqual(L.map(c => c.key), ['date', 'direct', 'q:' + q.id, 'w:' + w1.id, 'w:' + w2.id]);
+  assert.deepEqual(L.map(c => c.key), ['date', 'progress', 'direct', 'q:' + q.id, 'w:' + w1.id, 'w:' + w2.id]);
   assert.equal(L[3].banner, 'Run a 7-minute mile');
-  assert.equal(L[4].banner, '');
+  assert.equal(L[4].banner, 'Run a 7-minute mile');
+  assert.equal(L[5].banner, '');
   C.checkOff(s, run.id, at('2026-01-05', 6, 42));
   assert.equal(C.cellText(s, g.id, '2026-01-05', 'w:' + w1.id), '15-min run ✓ 6:42am');
   assert.ok(s.dirty[`${g.id}|2026-01-05|w:${w1.id}`]);
@@ -395,7 +419,6 @@ test('planning weekly/quarterly items onto a day; checking off there completes t
   assert.equal(C.recordLine(pm[0]), 'Run 3x ✗ (planned)');
   assert.ok(s.dirty[`${g.id}|2026-01-06|w:${ws.id}`]);
   assert.equal(C.recordsOn(s, '2026-01-06').length, 0);           // hidden in the app
-  assert.equal(C.goalProgress(s, g.id, '2026').total, 1);          // not counted as a miss in progress
   // the done reminders on Wed are not marked missed
   C.closeThrough(s, at('2026-01-08'));
   assert.ok(!Object.values(s.records).some(r => r.status === 'planmissed' && (r.itemId === wt.id || r.itemId === rw.id)));

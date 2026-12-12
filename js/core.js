@@ -192,6 +192,7 @@ export function createItem(state, fields, now = new Date()) {
     recur: fields.recur || null,
     recurEnd: fields.recur ? (fields.recurEnd || { type: 'never' }) : null,
     metric: fields.metric || null,
+    track: fields.kind === 'goal' && fields.track ? checkTrack(fields.track) : null,
     sched: fields.sched || null,
     src: fields.src || null,
     time: fields.time || null,       // imported events: "HH:MM"
@@ -258,6 +259,14 @@ export function editItem(state, id, changes) {
     it.parentId = changes.parentId || null;
   }
   if ('metric' in changes) it.metric = changes.metric || null;
+  if ('track' in changes && it.kind === 'goal') {
+    it.track = changes.track ? checkTrack(changes.track) : null;
+    state.dirty[`layout|${it.id}`] = true;
+    // keep the sheet's percentages in step with the new start/target
+    for (const r of Object.values(state.records)) if (r.itemId === it.id && r.status === 'progress') {
+      r.pct = it.track ? progressPct(it.track, r.value) : null; r.unit = it.track ? it.track.unit : ''; markDirty(state, r);
+    }
+  }
   if ('recur' in changes && it.kind === 'task') {
     it.recur = changes.recur || null;
     if (it.recur && it.recur.type === 'everyN') it.recur = { type: 'everyN', n: Math.max(1, it.recur.n | 0), anchor: it.recur.anchor || it.createdDay };
@@ -492,7 +501,7 @@ export function sortByDayOrder(state, day, items) {
 }
 
 // Everything recorded on a day (for looking back).
-export const SHEET_ONLY = new Set(['planmissed']);
+export const SHEET_ONLY = new Set(['planmissed', 'progress']);
 export function recordsOn(state, day) {
   return Object.values(state.records).filter(r => r.day === day && !SHEET_ONLY.has(r.status))
     .sort((a, b) => ((a.at || '~') + a.id).localeCompare((b.at || '~') + b.id));
@@ -833,29 +842,76 @@ export function resolvePrompt(state, promptId, choice, now = new Date(), waitDay
 
 // ---------- progress ----------
 
+// Manual progress: each yearly goal has {start, target, unit}; once a day you record where you are.
+export function checkTrack(t) {
+  const start = Number(t.start), target = Number(t.target);
+  if (t.start === '' || t.start === null || t.start === undefined || !isFinite(start)) throw new Error('Enter a starting number');
+  if (t.target === '' || t.target === null || t.target === undefined || !isFinite(target)) throw new Error('Enter a target number');
+  if (start === target) throw new Error('Start and target must be different');
+  return { start, target, unit: String(t.unit || '').trim().slice(0, 20) };
+}
+
+export function progressPct(track, value) {
+  if (!track || typeof value !== 'number' || !isFinite(value)) return 0;
+  const p = (value - track.start) / (track.target - track.start) * 100;
+  return Math.max(0, Math.min(100, Math.round(p)));
+}
+
+const fmtNum = v => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : '');
+export const progressId = (goalId, day) => `prog:${goalId}:${day}`;
+
+// Record (or overwrite) a goal's progress value for a day. value null/'' removes that day's entry.
+export function recordProgress(state, goalId, day, value, now = new Date()) {
+  const g = state.items[goalId];
+  if (!g || g.kind !== 'goal') throw new Error('Not a goal');
+  if (!g.track) throw new Error('Set a start and target first');
+  if (day > dayKey(now)) throw new Error('Can’t record the future');
+  const id = progressId(goalId, day);
+  if (value === null || value === '' || value === undefined) { removeRecord(state, id); return null; }
+  const v = Number(value);
+  if (!isFinite(v)) throw new Error('Enter a number');
+  const rec = addRecord(state, g, { id, status: 'progress', day, pk: day, value: v, unit: g.track.unit,
+    pct: progressPct(g.track, v), at: now.toISOString(), loc: { tab: g.id, col: 'progress' } });
+  return rec;
+}
+
+export function progressSeries(state, goalId) {
+  return Object.values(state.records)
+    .filter(r => r.itemId === goalId && r.status === 'progress')
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map(r => ({ day: r.day, value: r.value, pct: r.pct, recId: r.id, at: r.at }));
+}
+
+// Goals that still need a progress entry for `day` (active yearly goals with a start/target, existing that day).
+export function progressDue(state, day) {
+  return Object.values(state.items)
+    .filter(g => g.kind === 'goal' && g.track && g.createdDay <= day &&
+      (g.status === 'active' || ((g.doneDay || g.closedDay) && (g.doneDay || g.closedDay) > day)) &&
+      !state.records[progressId(g.id, day)])
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export function skipProgress(state, day) {
+  state.meta.progressSkipped = { ...(state.meta.progressSkipped || {}), [day]: true };
+  // keep the list short
+  const keys = Object.keys(state.meta.progressSkipped).sort();
+  for (const k of keys.slice(0, Math.max(0, keys.length - 14))) delete state.meta.progressSkipped[k];
+}
+
+export const progressSkipped = (state, day) => !!(state.meta.progressSkipped || {})[day];
+
+// What the goal shows: manual progress (latest entry) + a tally of tasks done for it this year.
 export function goalProgress(state, goalId, year) {
   const g = state.items[goalId];
-  if (!g) return { done: 0, total: 0, pct: 0 };
+  if (!g) return { pct: 0, value: null, day: null, track: null, tasksDone: 0 };
+  const series = progressSeries(state, goalId);
+  const last = series[series.length - 1] || null;
+  let tasksDone = 0;
   const yStart = `${year}-01-01`, yEnd = `${year}-12-31`;
-  let done = 0, total = 0;
-  for (const s of descendants(state, goalId)) {
-    if (s.kind !== 'sub') continue;
-    if (s.createdDay > yEnd) continue;
-    if (s.status === 'done') {
-      if (s.doneDay < yStart) continue;
-      total++; if (s.doneDay <= yEnd) done++;
-    } else if (s.status === 'dropped') {
-      if (s.closedDay < yStart) continue;
-      total++;
-    } else total++;
-  }
   for (const r of Object.values(state.records)) {
-    if (r.goalId !== goalId || r.kind !== 'task') continue;
-    if (r.day < yStart || r.day > yEnd) continue;
-    if (r.status === 'done') { done++; total++; }
-    else if (r.status === 'missed' || r.status === 'dropped') total++;
+    if (r.goalId === goalId && r.kind === 'task' && r.status === 'done' && r.day >= yStart && r.day <= yEnd) tasksDone++;
   }
-  return { done, total, pct: total ? Math.round(done / total * 100) : 0 };
+  return { pct: last && g.track ? progressPct(g.track, last.value) : 0, value: last ? last.value : null, day: last ? last.day : null, track: g.track || null, tasksDone };
 }
 
 // Records for a trait's week (for review + Traits tab)
@@ -886,6 +942,7 @@ export function recordLine(r) {
     case 'done': return `${r.title} ✓ ${typeof r.value === 'number' ? `${r.value}${r.unit ? ' ' + r.unit : ''} ` : ''}${t}`.trim();
     case 'missed': return `${r.title} ✗`;
     case 'planmissed': return `${r.title} ✗ (planned)`;
+    case 'progress': return `${fmtNum(r.value)}${r.unit ? ' ' + r.unit : ''}${typeof r.pct === 'number' ? ` · ${r.pct}%` : ''}`;
     case 'dropped': return `${r.title} — Dropped`;
     case 'moved': return `${r.title} — Moved → ${r.movedTo}${carried}`;
     case 'waitlonger': return `${r.title} — ${r.movedTo}`;
@@ -909,7 +966,7 @@ export function cellText(state, tab, day, col) {
 export function goalLayout(state, goalId) {
   const subs = descendants(state, goalId).filter(s => s.kind === 'sub')
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const cols = [{ key: 'date', name: 'Date', banner: '' }, { key: 'direct', name: 'Direct', banner: '' }];
+  const cols = [{ key: 'date', name: 'Date', banner: '' }, { key: 'progress', name: 'Progress', banner: '' }, { key: 'direct', name: 'Direct', banner: '' }];
   for (const q of subs.filter(s => s.level === 'quarter')) {
     cols.push({ key: 'q:' + q.id, name: '(direct)', banner: q.title, group: q.id });
     for (const w of subs.filter(s => s.level === 'week' && s.parentId === q.id)) {

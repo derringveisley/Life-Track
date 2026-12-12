@@ -49,9 +49,15 @@ Tab bar: Schedule · Goals · Traits · Tasks · Gets.
 - A week belongs to itself; quarter/year boundaries inside a week don't affect weekly items.
 
 ## Goals
-- **Yearly goal**: title. Progress = (sub-goals done + task instances done) ÷
-  (all sub-goals + task instances due so far), counted within the current year.
-  Restarts each year if the goal is kept.
+- **Yearly goal**: title, plus optional **start → target** number and unit (e.g. 200 → 180 lbs).
+  Progress is **manual**: once a day you record where you are; the bar is how far the latest
+  entry is from start to target (clamped 0–100%). Each day's entry goes to the goal tab's
+  **Progress** column ("194 lb · 30%"); re-entering a day overwrites it; changing the target
+  recomputes the percentages. The goal also shows a tally of tasks completed for it this year.
+- **End-of-day check-in**: from a time set in Settings (default 8 PM), Schedule shows a
+  "Record today's progress" card for tracked goals without an entry. If a day is missed,
+  the next day it asks about yesterday first. Skip dismisses that day. Entries can also be
+  made or corrected from the goal page.
 - **Quarterly sub-goal**: parent = a yearly goal.
 - **Weekly sub-goal**: parent = a quarterly sub-goal or a yearly goal.
 - Sub-goals must have a parent. Standalone things are tasks.
@@ -61,7 +67,7 @@ Tab bar: Schedule · Goals · Traits · Tasks · Gets.
 - Any goal/sub-goal can be **Dropped** (recorded) or **Deleted** (mistake, no record) at any time.
 - Dropping/finishing a parent: sub-goals under a dropped parent are dropped too;
   recurring tasks set to "end with parent" stop; other tasks become standalone.
-- Goal page shows the tree, progress bar, and a chart per metric with optional target line.
+- Goal page shows the progress bar and chart (with target line), the tree, and a chart per metric.
 
 ## Traits
 - Weekly only. Ends each week.
@@ -147,3 +153,6 @@ Tab order: one tab per yearly goal (creation order) · Traits · Tasks · Gets �
 - One device per person.
 - Reminders come from an iPhone Shortcut (App trigger, every app, Show Notification).
 - Google sign-in may occasionally show "Reconnect Google"; nothing is lost meanwhile.
+
+## Tabs
+Left to right: Goals, Schedule, Tasks, Gets, Traits. The app opens on Schedule.

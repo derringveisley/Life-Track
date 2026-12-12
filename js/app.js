@@ -352,6 +352,8 @@ function todayContent() {
   const t = today();
   const wrap = h('div');
   const items = dayItems(t);
+  const pc = progressCard();
+  if (pc) wrap.append(pc);
   const timed = items.filter(taskTime).sort((a, b) => taskTime(a).localeCompare(taskTime(b)));
   const untimed = orderedDay(t, items.filter(x => !taskTime(x)));
   if (timed.length) wrap.append(sec('Calendar', null, list(timed.map(it => dayRow(it, t, true)))));
@@ -628,11 +630,12 @@ function viewGoals() {
 
 function goalCard(g, y) {
   const p = C.goalProgress(state, g.id, y);
-  const subs = C.children(state, g.id).filter(s => s.kind === 'sub' && s.status === 'active').length;
   return h('a', { class: 'card', href: '#goal-' + g.id },
     h('h3', null, g.title, g.status !== 'active' ? h('span', { class: 'muted', style: 'font-weight:400' }, ` · ${g.status === 'done' ? 'Done' : 'Dropped'}`) : ''),
-    h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': p.pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i', { style: `width:${p.pct}%` })),
-    h('div', { class: 'pct' }, h('span', null, `${p.done} of ${p.total} done`), h('span', null, `${subs} active sub-goal${subs === 1 ? '' : 's'} · ${p.pct}%`)));
+    p.track ? h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': p.pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i', { style: `width:${p.pct}%` })) : null,
+    h('div', { class: 'pct' },
+      h('span', null, p.track ? progressText(p) : h('span', { class: 'link-ish' }, 'Set a start and target →')),
+      h('span', null, tallyText(p.tasksDone) + (p.track ? ` · ${p.pct}%` : ''))));
 }
 
 function viewGoal(id) {
@@ -643,9 +646,12 @@ function viewGoal(id) {
   const wrap = h('div');
   wrap.append(h('a', { href: '#goals', class: 'link', style: 'display:inline-block;padding:6px 0' }, '‹ Goals'));
   wrap.append(h('div', { class: 'card' },
-    h('div', { class: 'bar' }, h('i', { style: `width:${p.pct}%` })),
-    h('div', { class: 'pct' }, h('span', null, `${p.done} of ${p.total} sub-goals & tasks done in ${y}`), h('strong', null, `${p.pct}%`)),
+    p.track ? h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': p.pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('i', { style: `width:${p.pct}%` })) : null,
+    h('div', { class: 'pct' }, h('span', null, p.track ? progressText(p) : 'No start and target yet'), p.track ? h('strong', null, `${p.pct}%`) : null),
+    h('p', { class: 'muted small', style: 'margin:6px 0 0' }, `${tallyText(p.tasksDone)} for this goal in ${y}`),
     h('div', { class: 'btn-row' },
+      g.status === 'active' && p.track ? h('button', { class: 'btn primary', type: 'button', onclick: () => openProgress(g, today()) }, 'Record progress') : null,
+      g.status === 'active' && !p.track ? h('button', { class: 'btn primary', type: 'button', onclick: () => openForm({ edit: g }) }, 'Set start & target') : null,
       g.status === 'active' ? h('button', { class: 'btn', type: 'button', onclick: () => openForm({ kind: 'sub', level: 'quarter', parentId: g.id }) }, '+ Sub-goal') : null,
       g.status === 'active' ? h('button', { class: 'btn', type: 'button', onclick: () => openForm({ kind: 'task', level: 'day', parentId: g.id }) }, '+ Task') : null,
       h('button', { class: 'btn', type: 'button', onclick: () => openActions(g) }, 'More'))));
@@ -666,6 +672,7 @@ function viewGoal(id) {
   if (!tree.childNodes.length) tree.append(empty('Break this goal down: add a quarterly sub-goal (e.g. “Run a 7-minute mile”) or a task.'));
   wrap.append(tree);
 
+  if (g.track) wrap.append(progressBlock(g));
   // metrics
   const metricTasks = C.descendants(state, g.id).filter(t => t.kind === 'task' && t.metric);
   for (const mt of metricTasks) wrap.append(metricBlock(mt));
@@ -698,6 +705,89 @@ function subNode(s) {
 
 async function markSubDone(s) {
   if (await confirmSheet('Mark done?', `Mark “${s.title}” as achieved?`, 'Mark done')) act(() => C.checkOff(state, s.id, now()));
+}
+
+const fmtN = v => String(Math.round(v * 100) / 100);
+const tallyText = n => `${n} task${n === 1 ? '' : 's'} done`;
+function progressText(p) {
+  const u = p.track.unit ? ' ' + p.track.unit : '';
+  const range = `${fmtN(p.track.start)} → ${fmtN(p.track.target)}${u}`;
+  return p.value === null ? `Start ${range}` : `${fmtN(p.value)}${u} · goal ${range}`;
+}
+
+function progressBlock(g) {
+  const series = C.progressSeries(state, g.id);
+  const fig = h('div', { class: 'fig' });
+  const svg = svgEl('svg', { role: 'img', 'aria-label': `${g.title} progress over time` });
+  fig.append(svg);
+  const pts = [{ day: g.createdDay, value: g.track.start, start: true }, ...series].filter((x, i, a) => !(x.start && a[1] && a[1].day === x.day));
+  new ResizeObserver(() => drawChart(svg, pts, { target: g.track.target })).observe(fig);
+  const u = g.track.unit ? ' ' + g.track.unit : '';
+  return sec(`Progress${g.track.unit ? ` (${g.track.unit})` : ''}`, linkBtn('Edit target', () => openForm({ edit: g })),
+    fig,
+    series.length ? h('ul', { class: 'list vals' }, series.slice(-10).reverse().map(v => h('li', { class: 'row' },
+      h('div', { class: 'body' }, h('div', { class: 't' }, D.dayLabel(v.day)), h('div', { class: 'm' }, `${v.pct}%`)),
+      h('span', { class: 'num' }, fmtN(v.value) + u),
+      h('button', { class: 'more', type: 'button', 'aria-label': 'Change value for ' + D.dayLabel(v.day), onclick: () => openProgress(g, v.day) }, '✎')))) : empty('No entries yet. You’ll be asked each evening, or tap Record progress.'));
+}
+
+// Record one goal's value for a day (goal page, or editing an earlier entry).
+function openProgress(g, day) {
+  const rec = state.records[C.progressId(g.id, day)];
+  const inp = h('input', { class: 'input', type: 'number', inputmode: 'decimal', step: 'any', id: 'pv', value: rec ? fmtN(rec.value) : '', placeholder: lastValueHint(g) });
+  const err = h('p', { class: 'err', hidden: true });
+  const saveIt = () => {
+    try { C.recordProgress(state, g.id, day, inp.value === '' && !rec ? (() => { throw new Error('Enter a number'); })() : inp.value, now()); closeSheet(); commit(); toast('Progress saved'); }
+    catch (e) { err.textContent = e.message; err.hidden = false; }
+  };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') saveIt(); });
+  openSheet('Record progress', h('div', null,
+    h('p', { class: 'muted', style: 'margin-top:0' }, `${g.title} · ${D.dayLabel(day)}`),
+    h('div', { class: 'field' }, h('label', { for: 'pv' }, `Where are you now?${g.track.unit ? ` (${g.track.unit})` : ''}`), inp,
+      h('p', { class: 'hint' }, `Start ${fmtN(g.track.start)} → target ${fmtN(g.track.target)}${g.track.unit ? ' ' + g.track.unit : ''}.${rec ? ' Clear it to remove this day’s entry.' : ''}`)),
+    err,
+    h('button', { class: 'btn primary block', type: 'button', onclick: saveIt }, 'Save')));
+}
+
+function lastValueHint(g) {
+  const s = C.progressSeries(state, g.id);
+  return s.length ? `Last: ${fmtN(s[s.length - 1].value)}` : `Start: ${fmtN(g.track.start)}`;
+}
+
+const checkinTime = () => state.meta.checkinTime || '20:00';
+const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+// End-of-day check-in: yesterday's (catch-up) first, else today's once it's past the check-in time.
+function progressCard() {
+  const t = today(), y = D.addDays(t, -1);
+  let day = null;
+  if (y >= state.meta.createdDay && !C.progressSkipped(state, y) && C.progressDue(state, y).length) day = y;
+  else if (hhmm(now()) >= checkinTime() && !C.progressSkipped(state, t) && C.progressDue(state, t).length) day = t;
+  if (!day) return null;
+  const goals = C.progressDue(state, day);
+  const vals = {};
+  const err = h('p', { class: 'err', hidden: true });
+  const save = () => {
+    const entries = Object.entries(vals).filter(([, v]) => v !== '');
+    if (!entries.length) { err.textContent = 'Enter at least one number, or tap Skip.'; err.hidden = false; return; }
+    try { for (const [id, v] of entries) C.recordProgress(state, id, day, v, now()); commit(); toast('Progress saved'); }
+    catch (e) { err.textContent = e.message; err.hidden = false; }
+  };
+  return h('div', { class: 'checkin' },
+    h('div', { class: 'checkin-h' }, h('strong', null, day === t ? 'Record today’s progress' : `Record yesterday’s progress`),
+      h('span', { class: 'muted small' }, D.dayLabel(day))),
+    goals.map(g => {
+      const id = 'ci-' + g.id;
+      const inp = h('input', { class: 'input', id, type: 'number', inputmode: 'decimal', step: 'any', placeholder: lastValueHint(g), oninput: e => { vals[g.id] = e.target.value; } });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
+      return h('div', { class: 'checkin-row' },
+        h('label', { for: id }, g.title, h('span', { class: 'muted small' }, ` → ${fmtN(g.track.target)}${g.track.unit ? ' ' + g.track.unit : ''}`)),
+        h('div', { class: 'inline' }, inp, g.track.unit ? h('span', { class: 'muted' }, g.track.unit) : null));
+    }),
+    err,
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn', type: 'button', onclick: () => act(() => C.skipProgress(state, day)) }, 'Skip'),
+      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save')));
 }
 
 function metricBlock(t) {
@@ -898,6 +988,11 @@ function viewSettings() {
       err,
       h('div', { class: 'btn-row' }, connectBtn))));
   }
+  const ciIn = h('input', { class: 'input', type: 'time', id: 'checkinTime', value: checkinTime(), style: 'max-width:160px',
+    onchange: e => { if (e.target.value) act(() => { state.meta.checkinTime = e.target.value; }); } });
+  wrap.append(sec('Daily check-in', null, h('div', { class: 'card' },
+    h('div', { class: 'field', style: 'margin:0' }, h('label', { for: 'checkinTime' }, 'Ask for goal progress from'), ciIn,
+      h('p', { class: 'hint' }, 'From this time, Schedule asks where you are on each goal. If you miss a day, it asks about yesterday the next time you open the app.')))));
   wrap.append(sec('Your data', null, h('div', { class: 'card' },
     h('p', { style: 'margin-top:0' }, 'Everything is stored on this phone and backed up to a hidden tab in your sheet each sync.'),
     h('div', { class: 'btn-row' },
@@ -907,7 +1002,7 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v2'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v3'));
   return wrap;
 }
 
@@ -1063,6 +1158,9 @@ function openForm(opts = {}) {
     mUnit: editing && editing.metric ? editing.metric.unit : '',
     mTarget: editing && editing.metric && editing.metric.target !== null && editing.metric.target !== undefined ? String(editing.metric.target) : '',
     wait: 14, waitCustom: '',
+    tStart: editing && editing.track ? String(editing.track.start) : '',
+    tTarget: editing && editing.track ? String(editing.track.target) : '',
+    tUnit: editing && editing.track ? editing.track.unit : '',
   };
   // parent must be compatible with initial kind/level
   if (f.parentId && !editing && !C.validParent(state, kind, level, f.parentId)) {
@@ -1116,8 +1214,9 @@ function openForm(opts = {}) {
           h('div', { class: 'adds' }, opts2.map(([d, l]) => h('button', { class: 'chip', type: 'button', 'aria-pressed': f.wait === d && !f.waitCustom ? 'true' : 'false', onclick: () => { f.wait = d; f.waitCustom = ''; draw(); } }, l))),
           h('div', { class: 'inline' }, h('input', { class: 'input', type: 'number', min: 1, max: 730, inputmode: 'numeric', placeholder: 'Custom days', value: f.waitCustom, oninput: e => { f.waitCustom = e.target.value; } }), h('span', { class: 'muted' }, 'days'))));
       }
-    } else if (kind === 'goal' && !editing) {
-      parts.push(h('p', { class: 'hint' }, 'A yearly goal. Break it into quarterly and weekly sub-goals and daily tasks.'));
+    } else if (kind === 'goal') {
+      parts.push(trackFields());
+      if (!editing) parts.push(h('p', { class: 'hint' }, 'A yearly goal. Break it into quarterly and weekly sub-goals and daily tasks.'));
     } else if (kind === 'trait' && !editing) {
       parts.push(h('p', { class: 'hint' }, 'A character trait for this week. You’ll rate yourself 1–5 when the week ends.'));
     }
@@ -1179,6 +1278,15 @@ function openForm(opts = {}) {
     return wrap;
   };
 
+  const trackFields = () => h('div', { class: 'field' },
+    h('span', { class: 'lab' }, 'Track progress'),
+    h('div', { class: 'inline' },
+      h('input', { class: 'input', type: 'number', step: 'any', inputmode: 'decimal', placeholder: 'Start (200)', value: f.tStart, oninput: e => { f.tStart = e.target.value; }, 'aria-label': 'Starting number' }),
+      h('span', { class: 'muted' }, '→'),
+      h('input', { class: 'input', type: 'number', step: 'any', inputmode: 'decimal', placeholder: 'Target (180)', value: f.tTarget, oninput: e => { f.tTarget = e.target.value; }, 'aria-label': 'Target number' }),
+      h('input', { class: 'input', placeholder: 'Unit (lbs)', value: f.tUnit, maxlength: 20, oninput: e => { f.tUnit = e.target.value; }, 'aria-label': 'Unit', style: 'max-width:110px' })),
+    h('p', { class: 'hint' }, 'Each evening you’ll enter where you are; progress is how far you’ve come from start to target. Leave blank to skip tracking.'));
+
   const metricFields = () => {
     const wrap = h('div', { class: 'field' });
     wrap.append(h('label', { class: 'switch' }, h('span', { class: 'lab', style: 'margin:0' }, 'Record a number when done'),
@@ -1211,13 +1319,16 @@ function openForm(opts = {}) {
         }
         if (f.metric) metric = { label: f.mLabel.trim() || 'Value', unit: f.mUnit.trim(), target: f.mTarget === '' ? null : +f.mTarget };
       }
+      let track = null;
+      if (kind === 'goal' && (f.tStart !== '' || f.tTarget !== '')) track = C.checkTrack({ start: f.tStart, target: f.tTarget, unit: f.tUnit });
       if (editing) {
         const ch = { title: f.title };
         if (kind === 'task' || kind === 'sub') ch.parentId = f.parentId || null;
         if (kind === 'task') { ch.recur = recur; ch.recurEnd = recurEnd; ch.sched = sched; ch.metric = metric; }
+        if (kind === 'goal') ch.track = track;
         C.editItem(state, editing.id, ch);
       } else {
-        const fields = { kind, level, title: f.title, parentId: (kind === 'task' || kind === 'sub') ? f.parentId : null, recur, recurEnd, sched, metric };
+        const fields = { kind, level, title: f.title, parentId: (kind === 'task' || kind === 'sub') ? f.parentId : null, recur, recurEnd, sched, metric, track };
         if (kind === 'task' && forDay > today()) {
           if (recur) fields.startDay = level === 'day' ? forDay : D.periodStart(level, D.periodKey(level, forDay));
           else fields.period = D.periodKey(level, forDay);
@@ -1313,7 +1424,7 @@ function promptCard(p, it, pending, redraw) {
     const prog = C.goalProgress(state, it.id, p.pk);
     return h('div', { class: 'rv' },
       h('div', { class: 'rt' }, it.title),
-      h('div', { class: 'rm' }, `${prog.pct}% in ${p.pk}. Keep it for ${+p.pk + 1}?`),
+      h('div', { class: 'rm' }, `${prog.track ? prog.pct + '% · ' : ''}${tallyText(prog.tasksDone)} in ${p.pk}. Keep it for ${+p.pk + 1}?`),
       h('div', { class: 'choices' }, h('button', { class: 'chip', type: 'button', onclick: () => choose('keep') }, 'Keep'), h('button', { class: 'chip', type: 'button', onclick: () => choose('drop') }, 'Drop')));
   }
   if (p.type === 'wait') meta.unshift(`waiting since ${D.dayLabel(it.waitedSince || it.createdDay, false)}`);

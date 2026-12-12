@@ -58,13 +58,13 @@ test('end to end against real script: goal tree sheet with banners, date rows, t
   assert.deepEqual(g.ss.getSheets().map(x => x.name), ['Lose 20 lb', 'Traits', 'Tasks', 'Gets', '_backup']);
   const gt = tab(g, 'Lose 20 lb');
   const G = rowsOf(gt);
-  assert.deepEqual(G[0].slice(0, 4), ['date', 'direct', 'q:' + q.id, 'w:' + w.id]);   // hidden key row
-  assert.deepEqual(G[1].slice(0, 4), ['', '', 'Run a 7-minute mile', '']);           // banner row (merged C:D)
-  assert.deepEqual(gt.merges, [[2, 3, 2]]);
-  assert.deepEqual(G[2].slice(0, 4), ['Date', 'Direct', '(direct)', 'Run every day']);
+  assert.deepEqual(G[0].slice(0, 5), ['date', 'progress', 'direct', 'q:' + q.id, 'w:' + w.id]);   // hidden key row
+  assert.deepEqual(G[1].slice(0, 5), ['', '', '', 'Run a 7-minute mile', '']);           // banner row (merged D:E)
+  assert.deepEqual(gt.merges, [[2, 4, 2]]);
+  assert.deepEqual(G[2].slice(0, 5), ['Date', 'Progress', 'Direct', '(direct)', 'Run every day']);
   assert.equal(G[3][0], '2026-01-05 Mon');
-  assert.equal(G[3][1], 'Weigh-in ✓ 182.4 lb 6:58am');
-  assert.equal(G[3][3], '15-min run ✓ 6:42am');
+  assert.equal(G[3][2], 'Weigh-in ✓ 182.4 lb 6:58am');
+  assert.equal(G[3][4], '15-min run ✓ 6:42am');
 
   // next day: missed run, new weekly sub under the quarterly → column inserted inside the banner group
   C.closeThrough(s, at('2026-01-07', 8));
@@ -73,14 +73,14 @@ test('end to end against real script: goal tree sheet with banners, date rows, t
   const w3 = C.createItem(s, { kind: 'sub', level: 'week', title: 'Meal prep', parentId: goal.id }, at('2026-01-07', 8, 1));
   await S.syncOnce(s, conn, at('2026-01-07', 9), transport);
   const G2 = rowsOf(gt);
-  assert.deepEqual(G2[0].slice(0, 6), ['date', 'direct', 'q:' + q.id, 'w:' + w.id, 'w:' + w2.id, 'w:' + w3.id]);
-  assert.deepEqual(gt.merges, [[2, 3, 3]]);
-  assert.deepEqual(G2[2].slice(0, 6), ['Date', 'Direct', '(direct)', 'Run every day', 'Hill sprints', 'Meal prep']);
+  assert.deepEqual(G2[0].slice(0, 7), ['date', 'progress', 'direct', 'q:' + q.id, 'w:' + w.id, 'w:' + w2.id, 'w:' + w3.id]);
+  assert.deepEqual(gt.merges, [[2, 4, 3]]);
+  assert.deepEqual(G2[2].slice(0, 7), ['Date', 'Progress', 'Direct', '(direct)', 'Run every day', 'Hill sprints', 'Meal prep']);
   // existing data shifted correctly with the inserted column
-  assert.equal(G2[3][3], '15-min run ✓ 6:42am');
-  assert.equal(G2[3][4] ?? '', '');
+  assert.equal(G2[3][4], '15-min run ✓ 6:42am');
+  assert.equal(G2[3][5] ?? '', '');
   assert.equal(G2[4][0], '2026-01-06 Tue');
-  assert.equal(G2[4][3], '15-min run ✗');
+  assert.equal(G2[4][4], '15-min run ✗');
 
   // tasks tab: formula-looking text is escaped; dropped
   const T = rowsOf(tab(g, 'Tasks'));
@@ -104,7 +104,21 @@ test('end to end against real script: goal tree sheet with banners, date rows, t
   const rec = Object.values(s.records).find(r => r.itemId === weigh.id);
   C.correctMetric(s, rec.id, 181.9);
   await S.syncOnce(s, conn, at('2026-01-07', 10), transport);
-  assert.equal(rowsOf(gt)[3][1], 'Weigh-in ✓ 181.9 lb 6:58am');
+  assert.equal(rowsOf(gt)[3][2], 'Weigh-in ✓ 181.9 lb 6:58am');
+
+  // manual progress: set start/target later, record two days → Progress column
+  C.editItem(s, goal.id, { track: { start: 200, target: 180, unit: 'lb' } });
+  C.recordProgress(s, goal.id, '2026-01-06', 198, at('2026-01-07', 10, 5));
+  C.recordProgress(s, goal.id, '2026-01-07', 195, at('2026-01-07', 10, 6));
+  await S.syncOnce(s, conn, at('2026-01-07', 10, 10), transport);
+  const G3 = rowsOf(gt);
+  assert.equal(G3[4][1], '198 lb · 10%');
+  assert.equal(G3[5][0], '2026-01-07 Wed');
+  assert.equal(G3[5][1], '195 lb · 25%');
+  // changing the target rewrites the percentages
+  C.editItem(s, goal.id, { track: { start: 200, target: 190, unit: 'lb' } });
+  await S.syncOnce(s, conn, at('2026-01-07', 10, 20), transport);
+  assert.equal(rowsOf(gt)[5][1], '195 lb · 50%');
 
   // rename goal → tab renamed; delete goal → "(deleted)" and order kept
   C.editItem(s, goal.id, { title: 'Lose 25 lb' });
