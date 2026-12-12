@@ -133,7 +133,7 @@ export async function syncOnce(state, conn, now = new Date(), transport = httpTr
         }
         removeOp(state, o._ref);
       }
-      else errors.push(r.error);
+      else errors.push(/Bad recurrence/.test(r.error) ? 'Update the Apps Script in your sheet for monthly repeats on the calendar' : r.error);
       continue;
     }
     if (o.op === 'deleteEvent') { if (r.ok) removeOp(state, o._ref); else errors.push(r.error); continue; }

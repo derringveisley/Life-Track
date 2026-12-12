@@ -96,6 +96,8 @@ function setSync(status, msg) {
 
 // ---------------- labels ----------------
 const DOWS = D.DOW_SHORT;
+const ordinal = n => n + ((n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'));
+const listJoin = a => a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
 function repeatLabel(it) {
   const r = it.recur;
   if (!r) return '';
@@ -106,6 +108,7 @@ function repeatLabel(it) {
     if (d.join() === '0,6') return 'Weekends';
     return d.map(x => DOWS[x]).join(', ');
   }
+  if (r.type === 'monthdays') return 'Monthly on the ' + listJoin(r.days.map(ordinal));
   if (r.type === 'everyN') return r.n === 1 ? 'Every day' : `Every ${r.n} days`;
   if (r.type === 'weekly') return 'Every week';
   if (r.type === 'quarterly') return 'Every quarter';
@@ -1003,7 +1006,7 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v4'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v5'));
   return wrap;
 }
 
@@ -1163,9 +1166,10 @@ function openForm(opts = {}) {
   const f = {
     title: editing ? editing.title : '',
     parentId: editing ? editing.parentId : (opts.parentId || null),
-    recurMode: editing && editing.recur ? (editing.recur.type === 'weekdays' ? 'days' : editing.recur.type === 'everyN' ? 'n' : 'on') : 'none',
+    recurMode: editing && editing.recur ? (editing.recur.type === 'weekdays' ? 'days' : editing.recur.type === 'monthdays' ? 'month' : editing.recur.type === 'everyN' ? 'n' : 'on') : 'none',
     days: editing && editing.recur && editing.recur.days ? [...editing.recur.days] : [D.weekday(today())],
     n: editing && editing.recur && editing.recur.n ? editing.recur.n : 2,
+    mdays: editing && editing.recur && editing.recur.type === 'monthdays' ? [...editing.recur.days] : [+forDay.slice(8, 10)],
     endType: editing && editing.recurEnd ? editing.recurEnd.type : 'never',
     endDate: editing && editing.recurEnd && editing.recurEnd.date ? editing.recurEnd.date : D.addDays(today(), 30),
     sched: editing ? !!editing.sched : false,
@@ -1260,11 +1264,18 @@ function openForm(opts = {}) {
   const repeatFields = () => {
     const wrap = h('div', { class: 'field' }, h('span', { class: 'lab' }, 'Repeat'));
     if (level === 'day') {
-      wrap.append(segmented([['none', 'No'], ['days', 'Days of week'], ['n', 'Every N days']], f.recurMode, v => { f.recurMode = v; draw(); }));
+      wrap.append(segmented([['none', 'No'], ['days', 'Days of week'], ['month', 'Days of month'], ['n', 'Every N days']], f.recurMode, v => { f.recurMode = v; draw(); }));
       if (f.recurMode === 'days') wrap.append(h('div', { class: 'days', style: 'margin-top:8px' }, DOWS.map((d, i) => h('button', {
         class: 'chip', type: 'button', 'aria-pressed': f.days.includes(i) ? 'true' : 'false',
         onclick: () => { f.days = f.days.includes(i) ? f.days.filter(x => x !== i) : [...f.days, i]; draw(); },
       }, d.slice(0, 2)))));
+      if (f.recurMode === 'month') {
+        wrap.append(h('div', { class: 'days', style: 'margin-top:8px' }, Array.from({ length: 31 }, (_, i) => i + 1).map(d => h('button', {
+          class: 'chip', type: 'button', 'aria-pressed': f.mdays.includes(d) ? 'true' : 'false', 'aria-label': 'Day ' + d,
+          onclick: () => { f.mdays = f.mdays.includes(d) ? f.mdays.filter(x => x !== d) : [...f.mdays, d]; draw(); },
+        }, String(d)))));
+        wrap.append(h('p', { class: 'hint' }, f.mdays.length ? `Repeats monthly on the ${listJoin([...f.mdays].sort((a, b) => a - b).map(ordinal))}.${f.mdays.some(d => d > 28) ? ' Months without that date are skipped.' : ''}` : 'Pick one or more days.'));
+      }
       if (f.recurMode === 'n') wrap.append(h('div', { class: 'inline', style: 'margin-top:8px' }, h('span', null, 'Every'),
         h('input', { class: 'input', type: 'number', min: 1, max: 365, inputmode: 'numeric', value: f.n, oninput: e => { f.n = +e.target.value; }, style: 'max-width:100px' }), h('span', null, 'days')));
     } else {
@@ -1325,6 +1336,7 @@ function openForm(opts = {}) {
       if (kind === 'task') {
         if (f.recurMode !== 'none') {
           if (level === 'day' && f.recurMode === 'days') { if (!f.days.length) throw new Error('Pick at least one day'); recur = { type: 'weekdays', days: [...f.days].sort() }; }
+          else if (level === 'day' && f.recurMode === 'month') { if (!f.mdays.length) throw new Error('Pick at least one day of the month'); recur = { type: 'monthdays', days: [...f.mdays].sort((a, b) => a - b) }; }
           else if (level === 'day' && f.recurMode === 'n') { if (!(f.n >= 1)) throw new Error('Enter how many days'); recur = { type: 'everyN', n: f.n | 0, anchor: editing && editing.recur && editing.recur.anchor ? editing.recur.anchor : (f.sched ? f.sDate : forDay) }; }
           else if (level === 'week') recur = { type: 'weekly' };
           else if (level === 'quarter') recur = { type: 'quarterly' };

@@ -202,3 +202,15 @@ test('reminders: unscheduled tasks every 3 hours on their own calendar; never im
   const gc = g.cals[s.cal.goalsCalId];
   assert.deepEqual(Object.values(gc.events)[0].alerts, []);
 });
+
+test('calendar: monthly repeat on chosen days', async () => {
+  const { g, transport } = setup();
+  const conn = { url: 'x', secret: (await S.pair('x', transport)).secret };
+  const s = C.newState('2026-01-05');
+  const now = at('2026-01-05', 7);
+  const t = C.createItem(s, { kind: 'task', level: 'day', title: 'Pay rent', sched: { date: '2026-01-05', time: '09:00', dur: 15 }, recur: { type: 'monthdays', days: [1, 15] } }, now);
+  await S.syncOnce(s, conn, now, transport);
+  const ev = g.cals[s.cal.goalsCalId].events[s.items[t.id].calEventId];
+  assert.equal(ev.rec.rules[0].kind, 'addMonthlyRule');
+  assert.equal(JSON.stringify(ev.rec.rules[0].calls[0]), JSON.stringify(['onlyOnMonthDays', [[1, 15]]]));
+});

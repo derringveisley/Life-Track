@@ -84,6 +84,12 @@ export function validParent(state, kind, level, parentId) {
 
 // ---------- recurrence ----------
 
+function cleanMonthdays(r) {
+  const days = [...new Set((r.days || []).map(Number).filter(d => Number.isInteger(d) && d >= 1 && d <= 31))].sort((a, b) => a - b);
+  if (!days.length) throw new Error('Pick at least one day of the month');
+  return { type: 'monthdays', days };
+}
+
 export function isDueOn(it, day) {
   if (!it.recur || it.level !== 'day') return false;
   if (day < it.createdDay) return false;
@@ -93,6 +99,7 @@ export function isDueOn(it, day) {
   if (it.recurEnd && it.recurEnd.type === 'date' && it.recurEnd.date && day > it.recurEnd.date) return false;
   const r = it.recur;
   if (r.type === 'weekdays') return (r.days || []).includes(weekday(day));
+  if (r.type === 'monthdays') return (r.days || []).includes(+day.slice(8, 10)); // 29–31 skip shorter months
   if (r.type === 'everyN') {
     const d = diffDays(r.anchor || it.createdDay, day);
     return d >= 0 && d % Math.max(1, r.n | 0) === 0;
@@ -207,10 +214,11 @@ export function createItem(state, fields, now = new Date()) {
   if (it.kind === 'task' && it.parentId && state.items[it.parentId].kind === 'trait' && it.level === 'quarter') throw new Error('Invalid parent');
   if (it.recur) {
     if (it.kind !== 'task') throw new Error('Only tasks can repeat');
-    if (it.level === 'day' && !['weekdays', 'everyN'].includes(it.recur.type)) throw new Error('Invalid repeat');
+    if (it.level === 'day' && !['weekdays', 'monthdays', 'everyN'].includes(it.recur.type)) throw new Error('Invalid repeat');
     if (it.level === 'week' && it.recur.type !== 'weekly') throw new Error('Invalid repeat');
     if (it.level === 'quarter' && it.recur.type !== 'quarterly') throw new Error('Invalid repeat');
     if (it.recur.type === 'weekdays' && !(it.recur.days || []).length) throw new Error('Pick at least one day');
+    if (it.recur.type === 'monthdays') it.recur = cleanMonthdays(it.recur);
     if (it.recur.type === 'everyN') {
       it.recur = { type: 'everyN', n: Math.max(1, it.recur.n | 0), anchor: it.recur.anchor || today };
     }
@@ -270,6 +278,7 @@ export function editItem(state, id, changes) {
   if ('recur' in changes && it.kind === 'task') {
     it.recur = changes.recur || null;
     if (it.recur && it.recur.type === 'everyN') it.recur = { type: 'everyN', n: Math.max(1, it.recur.n | 0), anchor: it.recur.anchor || it.createdDay };
+    if (it.recur && it.recur.type === 'monthdays') it.recur = cleanMonthdays(it.recur);
     if (it.recur) it.period = null;
     else if (!it.period) it.period = periodKey(it.level, dayKey(new Date()));
   }

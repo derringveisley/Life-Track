@@ -8,7 +8,7 @@
  * To pair a new phone: run resetPairing() once from the editor, then connect again.
  */
 
-const VERSION = 2;
+const VERSION = 3;
 const SS = SpreadsheetApp.getActive();
 const PROPS = PropertiesService.getDocumentProperties();
 const KEY_ROW = 1, BANNER_ROW = 2, HEADER_ROW = 3, FIRST_DATA_ROW = 4;
@@ -244,6 +244,7 @@ function buildRecurrence(r) {
   const rec = CalendarApp.newRecurrence();
   let rule;
   if (r.type === 'weekdays') rule = rec.addWeeklyRule().onlyOnWeekdays(r.days.map(d => W[d]));
+  else if (r.type === 'monthdays') rule = rec.addMonthlyRule().onlyOnMonthDays(r.days);
   else if (r.type === 'everyN') rule = rec.addDailyRule().interval(Math.max(1, r.n | 0));
   else if (r.type === 'weekly') rule = rec.addWeeklyRule();
   else if (r.type === 'quarterly') rule = rec.addMonthlyRule().interval(3);

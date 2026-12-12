@@ -78,7 +78,7 @@ export function loadGas() {
   };
   mkCal('me@gmail.com', 'Me');
   mkCal('en.usa#holiday@group.v.calendar.google.com', 'Holidays');
-  const ruleObj = () => { const r = { calls: [] }; for (const m of ['onlyOnWeekdays', 'interval', 'until']) r[m] = (...a) => { r.calls.push([m, a]); return r; }; return r; };
+  const ruleObj = () => { const r = { calls: [] }; for (const m of ['onlyOnWeekdays', 'onlyOnMonthDays', 'interval', 'until']) r[m] = (...a) => { r.calls.push([m, a]); return r; }; return r; };
   const ctx = {
     SpreadsheetApp: { getActive: () => ss },
     PropertiesService: { getDocumentProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },

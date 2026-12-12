@@ -167,3 +167,8 @@ Left to right: Goals, Schedule, Tasks, Gets, Traits. The app opens on Schedule.
   alert at start. Written for today + the next 2 days (future days list repeating/planned
   items), rewritten on each sync when the list changes; nothing is left once all are done.
 - The reminder calendar is never imported back as tasks. Needs Apps Script version 2 (op `setNags`).
+
+## Repeat options (daily tasks)
+- **Days of week** (e.g. every Saturday), **Days of month** (pick any of 1–31, e.g. the 1st and
+  15th; months without a chosen date such as the 31st are skipped), or **Every N days**.
+- On the calendar, days-of-month repeats become a monthly rule on those dates (Apps Script v3).

@@ -526,3 +526,22 @@ test('day priority order', () => {
   C.closeThrough(s, at('2026-01-06'));
   assert.ok(!s.order['2026-01-05']);
 });
+
+test('repeat on days of the month (29–31 skip short months); days of week e.g. every Saturday', () => {
+  const s = fresh();
+  const rent = mk(s, { kind: 'task', level: 'day', title: 'Pay rent', recur: { type: 'monthdays', days: [15, 1, 1, 31] } });
+  assert.deepEqual(s.items[rent.id].recur, { type: 'monthdays', days: [1, 15, 31] });
+  assert.ok(C.isDueOn(rent, '2026-01-15'));
+  assert.ok(C.isDueOn(rent, '2026-02-01'));
+  assert.ok(!C.isDueOn(rent, '2026-02-14'));
+  assert.ok(C.isDueOn(rent, '2026-01-31'));
+  assert.ok(!C.isDueOn(rent, '2026-02-28')); // no 31st in Feb: skipped
+  assert.deepEqual(C.tasksForDay(s, '2026-01-15').map(t => t.id), [rent.id]);
+  assert.throws(() => mk(s, { kind: 'task', level: 'day', title: 'X', recur: { type: 'monthdays', days: [0, 32] } }), /day of the month/);
+  const laundry = mk(s, { kind: 'task', level: 'day', title: 'Wash laundry', recur: { type: 'weekdays', days: [6] } });
+  assert.ok(C.isDueOn(laundry, '2026-01-10'));  // Saturday
+  assert.ok(!C.isDueOn(laundry, '2026-01-09'));
+  // missed monthly instance recorded when the day closes
+  C.closeThrough(s, at('2026-01-16'));
+  assert.equal(Object.values(s.records).filter(r => r.itemId === rent.id && r.status === 'missed').length, 1);
+});
