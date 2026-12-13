@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v18';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -432,70 +432,88 @@ function endMin(it) {
 }
 const hourLabel = hr => hr === 0 || hr === 24 ? '12am' : hr < 12 ? hr + 'am' : hr === 12 ? '12pm' : (hr - 12) + 'pm';
 
-// Hour-by-hour planner: one row per hour; everything that starts in that hour stacks in its row.
-// Untimed (Anytime) tasks sit at the end of the upcoming hour (today: after the current hour's row;
-// other days: at the top).
+// Hour-by-hour planner on a true time grid: every hour row is the same height and a task's block is as
+// tall as it is long (15 min = a quarter row), so a 2-hour task spans two rows. Overlapping tasks sit side
+// by side. The Anytime strip sits after the current hour's row (other days: after the first row) and is the
+// only part that grows; a task running across it is drawn in two pieces.
+const HOUR_PX = 80;
 function timeline(d, timed, band) {
   const isToday = d === today();
   const nowH = isToday ? now().getHours() : -1;
   let from = 6, to = 22;
   if (isToday) { from = Math.min(from, nowH); to = Math.max(to, nowH + 1); }
-  for (const it of timed) { const hr = Math.floor(toMin(taskTime(it)) / 60); from = Math.min(from, hr); to = Math.max(to, hr + 1); }
+  const evs = timed.map(it => { const s0 = toMin(taskTime(it)); return { it, s: s0, e: Math.min(24 * 60, Math.max(endMin(it), s0 + 15)) }; })
+    .sort((a, b) => a.s - b.s || a.it.title.localeCompare(b.it.title));
+  for (const ev of evs) { from = Math.min(from, Math.floor(ev.s / 60)); to = Math.max(to, Math.ceil(ev.e / 60)); }
   to = Math.min(24, to);
-  const byHour = {};
-  for (const it of [...timed].sort((a, b) => toMin(taskTime(a)) - toMin(taskTime(b)) || a.title.localeCompare(b.title))) {
-    (byHour[Math.floor(toMin(taskTime(it)) / 60)] ||= []).push(it);
-  }
-  const anyHr = isToday ? nowH : from;     // the row whose end is the upcoming hour
-  const rows = [];
+  const split = Math.min(to, (isToday ? nowH : from) + 1);
+  const parts = [segment(d, from, split, evs, nowH), band];
+  if (to > split) parts.push(segment(d, split, to, evs, nowH));
+  return h('section', { class: 'sec' }, h('div', { class: 'sec-h' }, h('h2', null, 'Day plan')), ...parts);
+}
+
+function segment(d, from, to, evs, nowH) {
+  const canDrop = d >= today();
+  const seg = h('div', { class: 'tl-seg', style: `height:${(to - from) * HOUR_PX}px`, 'data-slot-day': canDrop ? d : null, 'data-from': from, 'data-to': to });
   for (let hr = from; hr < to; hr++) {
-    rows.push(slotRow(d, hr, byHour[hr] || [], nowH));
-    if (hr === anyHr) rows.push(band);
-  }
-  return h('section', { class: 'sec' }, h('div', { class: 'sec-h' }, h('h2', null, 'Day plan')),
-    h('div', { class: 'slots' }, rows));
-}
-
-function slotRow(d, hr, items, nowH) {
-  const past = nowH >= 0 && hr < nowH, cur = hr === nowH;
-  const canDrop = d >= today();   // earlier hours today are fine too
-  return h('div', {
-    class: 'slot' + (past ? ' past' : '') + (cur ? ' now' : '') + (items.length ? '' : ' free'),
-    'data-slot-day': canDrop ? d : null, 'data-hour': hr,
-  },
-    h('div', { class: 'slot-h' }, hourLabel(hr), cur ? h('span', { class: 'slot-now' }, 'now') : null),
-    h('div', { class: 'slot-body' },
-      sameTimeRows(items, d),
+    const past = nowH >= 0 && hr < nowH, cur = hr === nowH;
+    seg.append(h('div', { class: 'slot' + (past ? ' past' : '') + (cur ? ' now' : ''), 'data-hour': hr, style: `top:${(hr - from) * HOUR_PX}px;height:${HOUR_PX}px` },
+      h('div', { class: 'slot-h' }, hourLabel(hr), cur ? h('span', { class: 'slot-now' }, 'now') : null),
       canDrop ? h('button', { class: 'slot-add', type: 'button', 'aria-label': `Add a task at ${hourLabel(hr)}`,
-        onclick: () => openForm({ kind: 'task', level: 'day', day: d, time: fromMin(cur ? Math.min(hr * 60 + 45, Math.ceil((now().getHours() * 60 + now().getMinutes()) / 15) * 15) : hr * 60) }) }, items.length ? '' : '+') : null));
-}
-
-// Items starting at exactly the same time share one line, side by side.
-function sameTimeRows(items, d) {
-  const groups = [];
-  for (const it of items) {
-    const g = groups[groups.length - 1];
-    if (g && taskTime(g[0]) === taskTime(it)) g.push(it); else groups.push([it]);
+        onclick: () => openForm({ kind: 'task', level: 'day', day: d, time: fromMin(hr * 60) }) }) : null));
   }
-  return groups.map(g => g.length === 1 ? slotItem(g[0], d)
-    : h('div', { class: 'same-time' }, g.map(it => { const el = slotItem(it, d); el.classList.add('narrow'); return el; })));
+  const area = h('div', { class: 'tl-area' });
+  seg.append(area);
+  // pieces of events inside this segment, laid out in side-by-side columns where they overlap
+  const lo = from * 60, hi = to * 60;
+  const pieces = evs.filter(ev => ev.s < hi && ev.e > lo).map(ev => ({ ...ev, ps: Math.max(ev.s, lo), pe: Math.min(ev.e, hi) }));
+  let cluster = [], end = -1;
+  const flush = () => {
+    const cols = [];
+    for (const p of cluster) { let c = cols.findIndex(x => x <= p.ps); if (c < 0) { c = cols.length; cols.push(0); } cols[c] = p.pe; p.col = c; }
+    // let a block widen into columns to its right that are free for its whole time
+    for (const p of cluster) {
+      p.span = 1;
+      for (let c = p.col + 1; c < cols.length; c++) {
+        if (cluster.some(q => q.col === c && q.ps < p.pe && q.pe > p.ps)) break;
+        p.span++;
+      }
+    }
+    for (const p of cluster) area.append(tlBlock(p, cols.length, d, lo));
+    cluster = [];
+  };
+  for (const p of pieces) { if (cluster.length && p.ps >= end) { flush(); end = -1; } cluster.push(p); end = Math.max(end, p.pe); }
+  if (cluster.length) flush();
+  if (d === today()) {
+    const m = now().getHours() * 60 + now().getMinutes();
+    if (m >= lo && m < hi) area.append(h('div', { class: 'tl-now', style: `top:${(m - lo) / 60 * HOUR_PX}px`, 'aria-hidden': 'true' }));
+  }
+  return seg;
 }
 
-function slotItem(it, d) {
+function tlBlock(p, ncol, d, lo) {
+  const { it } = p;
   const t = today();
   const done = itemDone(it, d);
-  const s0 = toMin(taskTime(it));
-  const endLabel = D.hhmmLabel(fromMin(Math.min(Math.max(endMin(it), s0 + 15), 24 * 60 - 1)));
   const late = isLate(it, d);
-  const el = h('div', { class: 'tl-ev' + (it.src ? ' cal' : '') + (done ? ' done' : '') + (late ? ' late' : ''), 'data-id': it.id },
-    d === t && !it.src ? h('button', {
+  const cont = p.ps > p.s;   // continuation of a task that started above the Anytime strip
+  const top = (p.ps - lo) / 60 * HOUR_PX, height = (p.pe - p.ps) / 60 * HOUR_PX - 2;
+  const w = 100 / ncol;
+  const endLabel = D.hhmmLabel(fromMin(Math.min(p.e, 24 * 60 - 1)));
+  const size = height < 26 ? ' tiny' : height < 50 ? ' short' : '';
+  const el = h('div', {
+    class: 'tl-ev' + size + (it.src ? ' cal' : '') + (done ? ' done' : '') + (late ? ' late' : '') + (ncol / p.span > 1.5 ? ' narrow' : '') + (cont ? ' cont' : ''),
+    'data-id': it.id, 'data-start': taskTime(it),
+    style: `top:${top}px;height:${Math.max(14, height)}px;left:calc(${p.col * w}% + 2px);width:calc(${w * p.span}% - 4px)`,
+  },
+    d === t && !it.src && !cont ? h('button', {
       class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false',
       'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done),
     }) : null,
     h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${D.hhmmLabel(taskTime(it))}. Options`, onclick: () => openActions(it, { day: d }) },
-      h('span', { class: 'tl-t' }, it.title),
+      h('span', { class: 'tl-t' }, cont ? `${it.title} (cont.)` : it.title),
       h('span', { class: 'tl-m' }, D.hhmmLabel(taskTime(it)), h('span', { class: 'tl-end' }, ` – ${endLabel}`), it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '', late ? ' · not done' : '')));
-  if (!it.src && !done && d >= t) el.dataset.drag = 'slot';
+  if (!it.src && !done && d >= t && !cont) el.dataset.drag = 'slot';
   return el;
 }
 
@@ -1710,13 +1728,16 @@ function findTarget() {
     drag.target = { kind: 'list', day: ul.dataset.day, ids: kids.map(k => k.dataset.id), idx };
     return;
   }
-  const slot = el.closest('[data-slot-day]');
-  if (slot) {
-    const hr = +slot.dataset.hour, r = slot.getBoundingClientRect();
-    let m = hr * 60 + Math.min(3, Math.max(0, Math.floor((drag.y - r.top) / r.height * 4))) * 15;
-    slot.classList.add('drop-on');
-    slot.append(h('div', { class: 'drop-time' }, h('span', null, D.hhmmLabel(fromMin(m)))));
-    drag.target = { kind: 'time', day: slot.dataset.slotDay, time: fromMin(m) };
+  const seg = el.closest('.tl-seg[data-slot-day]');
+  if (seg) {
+    const r = seg.getBoundingClientRect(), from = +seg.dataset.from, to = +seg.dataset.to;
+    let m = from * 60 + Math.floor((drag.y - r.top) / HOUR_PX * 4) * 15;
+    m = Math.max(from * 60, Math.min(to * 60 - 15, m));
+    const hr = Math.floor(m / 60);
+    const row = seg.querySelector(`.slot[data-hour="${hr}"]`);
+    if (row) row.classList.add('drop-on');
+    seg.append(h('div', { class: 'drop-time', style: `top:${(m - from * 60) / 60 * HOUR_PX}px` }, h('span', null, D.hhmmLabel(fromMin(m)))));
+    drag.target = { kind: 'time', day: seg.dataset.slotDay, time: fromMin(m) };
     return;
   }
   const dayEl = el.closest('[data-drop-day]');

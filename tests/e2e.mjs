@@ -262,29 +262,32 @@ await page.waitForTimeout(500);
 assert.equal((await order())[0], 'Pay rent');
 // drag "Water plants" onto the timeline → it gets a time and leaves Anytime
 // hour-by-hour plan; Anytime sits at the end of the upcoming hour (it's 9:00 → after the 9am row)
-assert.equal(await page.locator('.any-strip').evaluate(e => e.previousElementSibling.dataset.hour), '9');
+assert.equal(await page.locator('.any-strip').evaluate(e => e.previousElementSibling.dataset.to), '10');
 assert.equal(await page.locator('.slot.now').getAttribute('data-hour'), '9');
 await dragTo('Water plants', '.slot[data-hour="17"]', 4);
 await toastWait('Water plants · 5:00pm');
-await page.waitForSelector('.slot[data-hour="17"] .tl-ev:has-text("Water plants")');
+await page.waitForSelector('.tl-ev[data-start="17:00"]:has-text("Water plants")');
 // a second item in the same hour stacks in that row
 await page.waitForTimeout(500);
-await page.locator('.slot[data-hour="17"] .slot-add').click();
+await page.locator('.slot[data-hour="17"] .slot-add').click({ position: { x: 10, y: 76 } });
 assert.equal(await page.locator('#sheetBody input[type=time]').inputValue(), '17:00');
 await fill('#fTitle', 'Feed the dog');
 await page.locator('#sheetBody input[type=time]').fill('17:15');
 await add();
-assert.deepEqual(await page.locator('.slot[data-hour="17"] .tl-t').allTextContents(), ['Water plants', 'Feed the dog']);
+assert.deepEqual(await page.locator('.tl-ev[data-start^="17:"] .tl-t').allTextContents(), ['Water plants', 'Feed the dog']);
 // two at exactly 5:00 share one line, side by side
 await page.waitForTimeout(500);
-await page.locator('.slot[data-hour="17"] .slot-add').click();
+await page.locator('.slot[data-hour="17"] .slot-add').click({ position: { x: 10, y: 76 } });
 await fill('#fTitle', 'Take out trash');
 await add();
-assert.deepEqual(await page.locator('.slot[data-hour="17"] .same-time .tl-t').allTextContents(), ['Take out trash', 'Water plants']);
-const [b1, b2] = await page.locator('.slot[data-hour="17"] .same-time .tl-ev').evaluateAll(els => els.map(e => e.getBoundingClientRect().top));
-assert.equal(Math.round(b1), Math.round(b2));
+const same = await page.locator('.tl-ev[data-start="17:00"]').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [e.querySelector('.tl-t').textContent, Math.round(r.top), Math.round(r.left)]; }));
+assert.deepEqual(same.map(x => x[0]), ['Take out trash', 'Water plants']);
+assert.equal(same[0][1], same[1][1]); assert.ok(same[0][2] < same[1][2]); // same line, side by side
+// block heights follow length: 30 min = half an hour row
+const hh = await page.locator('.tl-ev[data-start="17:00"]').first().evaluate(e => e.getBoundingClientRect().height);
+assert.ok(hh > 34 && hh < 42, 'height ' + hh);
 // Anytime chips sit right after the current hour's row
-assert.equal(await page.locator('.any-strip').evaluate(e => e.previousElementSibling.dataset.hour), '9');
+assert.equal(await page.locator('.any-strip').evaluate(e => e.previousElementSibling.dataset.to), '10');
 assert.deepEqual(await page.locator('.anytime.chips .chip-t').allTextContents(), ['Pay rent', '15-min run', 'Mail letter']);
 await shot('09c-chips');
 
@@ -337,29 +340,29 @@ await page.getByRole('button', { name: 'Return library book, anytime. Options' }
 await sheetBtn0('Set a time…').click();
 await page.locator('#sheetBody input[type=time]').fill('08:00');
 await sheetBtn0('Save').click();
-await page.waitForSelector('.slot[data-hour="8"] .tl-ev:has-text("Return library book")');
+await page.waitForSelector('.tl-ev[data-start="08:00"]:has-text("Return library book")');
 // its time passes without a check-off → it drops into Anytime, marked with its old time
 await page.clock.setFixedTime(T('2026-01-13T09:00:00-06:00'));
 await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().catch(() => {});
 await page.evaluate(() => { location.hash = '#goals'; }); await page.evaluate(() => { location.hash = '#plan'; });
 // it stays in its hour, red
-await page.waitForSelector('.slot[data-hour="8"] .tl-ev.late:has-text("Return library book")');
+await page.waitForSelector('.tl-ev.late[data-start="08:00"]:has-text("Return library book")');
 // … and also as a red chip in Anytime, marked with its time
 await page.waitForSelector('#view .anytime .chip-any.late:has-text("Return library book") >> text=8:00am');
 // drag the late task to a later hour (bottom of the 10am row → 10:45) …
 await page.evaluate(() => scrollTo(0, 0));
-await dragTo('Return library book', '.slot[data-hour="10"]', 40);
-await page.waitForSelector('.slot[data-hour="10"] .tl-ev:not(.late):has-text("Return library book") >> text=10:45am');
+await dragTo('Return library book', '.slot[data-hour="10"]', 65);
+await page.waitForSelector('.tl-ev:not(.late)[data-start="10:45"]:has-text("Return library book")');
 assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Return library book' }).count(), 0);
 // … then move it within that hour block (top of the row → 10:00), keeping its length
 await page.waitForTimeout(500);
 await dragTo('Return library book', '.slot[data-hour="10"]', 3);
-await page.waitForSelector('.slot[data-hour="10"] .tl-ev:has-text("Return library book") >> text=10:00am – 10:30am');
+await page.waitForSelector('.tl-ev[data-start="10:00"]:has-text("Return library book")');
 // … and into an earlier hour today (it's 9:00 → 7:00 is allowed; it then shows as not done)
 await page.waitForTimeout(500);
 await page.evaluate(() => scrollTo(0, 0));
 await dragTo('Return library book', '.slot[data-hour="7"]', 3);
-await page.waitForSelector('.slot[data-hour="7"] .tl-ev.late:has-text("Return library book") >> text=7:00am – 7:30am');
+await page.waitForSelector('.tl-ev.late[data-start="07:00"]:has-text("Return library book")');
 // drag it onto the "Tomorrow" spot that appears while dragging → tomorrow's Anytime, time removed
 await page.waitForTimeout(500);
 await dragTo('Return library book', '.drop-next', null);

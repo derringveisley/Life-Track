@@ -27,13 +27,16 @@ pulsing = syncing, grey = not connected) that shows words only when something is
   dark = to do). Tap a day; swipe the strip to change weeks; "Today" chip returns. Swiping elsewhere moves
   one day (Day view) or one week (Week view).
 - **Day view**:
-  - **Hour-by-hour plan** (like a missionary daily planner): one row per hour, 6 AM–9 PM (stretched to fit
-    anything earlier or later). Everything that starts in an hour **stacks in that hour's row** in time
-    order, so two or three appointments can share a slot. Items starting at **exactly the same time** sit
-    side by side on one line (showing the start time only; tap for details). Today: past hours are dimmed and the current hour
-    is marked "now". Tap an empty part of a row to add a task at that hour (on the calendar).
+  - **Hour-by-hour plan** on a true time grid: one row per hour, 6 AM–9 PM (stretched to fit anything
+    earlier or later). **Every hour row is the same height**; a task's block is as tall as it is long
+    (15 min = a quarter row, 30 min = half, 1 hr = a full row), so a 2-hour task spans two rows. Tasks that
+    overlap — including ones at exactly the same time — sit side by side; a block widens into free space to
+    its right. Narrow or short blocks show the title only (tap for details). Today: past hours dimmed, the
+    current hour marked "now" with a red line at the current minute. Tap an empty part of a row to add a
+    task at that hour (on the calendar).
   - **Anytime** (untimed) tasks: a strip of small chips labelled "Anytime" with a count, right after the
-    current hour's row (it moves down as the day goes on; other days: after the first row). Tap the circle to complete, tap the title for options (incl. Reschedule…),
+    current hour's row — the only part of the grid that grows to fit. A task running across the strip is
+    drawn in two pieces, the second marked "(cont.)" (it moves down as the day goes on; other days: after the first row). Tap the circle to complete, tap the title for options (incl. Reschedule…),
     hold and drag to reorder or onto an hour. While dragging, an empty Anytime strip appears so a timed task
     can be dropped back to Anytime.
   - **Get today** (open gets) above the plan.
