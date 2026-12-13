@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v15';
+const APP_VERSION = 'v16';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -1647,6 +1647,13 @@ function startDrag() {
   drag.li.classList.add('drag-src');
   document.body.classList.add('dragging-now');
   if (drag.src === 'backlog') $('#drawer').classList.add('peek');
+  // a "next day" drop spot, mid-screen on the right, while dragging in Day view
+  if (ui.schedLevel !== 'week' && ui.schedLevel !== 'month') {
+    const next = D.addDays(drawerDay(), 1);
+    drag.nextEl = h('div', { class: 'drop-next', 'data-drop-day': next, 'aria-hidden': 'true' },
+      h('b', null, dayWord(next).replace(/^./, c => c.toUpperCase()) + ' →'), h('span', null, 'Anytime'));
+    document.body.append(drag.nextEl);
+  }
   if (navigator.vibrate) navigator.vibrate(8);
   moveGhost();
   drag.scroller = setInterval(autoScroll, 16);
@@ -1727,6 +1734,7 @@ function endDrag(cancel) {
   if (!d.active) return;
   clearInterval(d.scroller);
   d.ghost.remove();
+  if (d.nextEl) d.nextEl.remove();
   d.li.classList.remove('drag-src');
   document.body.classList.remove('dragging-now');
   $('#drawer').classList.remove('peek');
@@ -1769,10 +1777,14 @@ function dropOn(d, target) {
       return;
     }
     if (target.kind === 'day') {
-      if (isOnDay(it, target.day) && d.src !== 'backlog') return;
-      moveToDay(it, target.day, d.src);
+      // lands in that day's Anytime: moved (or planned) there, with any set time removed
+      const already = isOnDay(it, target.day) && d.src !== 'backlog';
+      const timed = it.kind === 'task' && !it.recur && !!(it.sched && it.sched.time);
+      if (already && !timed) return;
+      if (!already) moveToDay(it, target.day, d.src);
+      if (timed) C.clearTime(state, it.id);
       commit();
-      toast(`${d.src === 'backlog' ? 'Planned for' : 'Moved to'} ${dayWord(target.day)}`);
+      toast(`${d.src === 'backlog' ? 'Planned for' : 'Moved to'} ${dayWord(target.day)} · Anytime`);
     }
   } catch (e) { commit(); toast(e.message); }
 }

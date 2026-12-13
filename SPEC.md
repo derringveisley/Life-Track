@@ -38,8 +38,9 @@ pulsing = syncing, grey = not connected) that shows words only when something is
   - **Get today** (open gets) above the plan.
   - **Drag** (hold 0.4 s): from Anytime, the Backlog or an hour row onto an hour row gives it that time —
     top of the row = :00, then :15, :30, :45 going down; earlier hours today are allowed — and puts it on Google Calendar.
-    Onto Anytime removes the time; onto a day in the strip or month grid moves it to that day (a timed task
-    keeps its time). Repeating weekly/quarterly tasks can't take a time by drag (edit them). Repeating daily
+    Onto Anytime removes the time. Onto a day in the strip or month grid — or the **"Tomorrow →" spot**
+    that appears on the right edge while dragging in Day view (the day after the one shown) — moves it
+    to that day's **Anytime** (any set time is removed). Repeating weekly/quarterly tasks can't take a time by drag (edit them). Repeating daily
     tasks dragged to a time keep the time from then on.
   - **Completed items stay where they are and turn gray** (struck through), in the hour rows, the Anytime
     chips and Get today. Tap the check again to undo.

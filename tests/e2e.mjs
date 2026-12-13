@@ -240,7 +240,7 @@ for (const t of ['Mail letter', 'Water plants', 'Pay rent']) { await fab(); awai
 const dragTo = (srcText, targetSel, dy) => page.evaluate(async ({ srcText, targetSel, dy }) => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const li = [...document.querySelectorAll('[data-drag][data-id]')].find(x => x.querySelector('.t, .tl-t, .chip-t').textContent === srcText);
-  (dy === null ? document.querySelector(targetSel) : li).scrollIntoView({ block: 'center' }); await sleep(30);
+  (dy === null ? (document.querySelector(targetSel) || li) : li).scrollIntoView({ block: 'center' }); await sleep(30);
   const tt = li.querySelector('.t, .tl-t, .chip-t'); const r = tt.getBoundingClientRect();
   const mk = (x, y) => new Touch({ identifier: 7, target: tt, clientX: x, clientY: y });
   let x = r.left + 20, y = r.top + 8;
@@ -352,6 +352,16 @@ await page.waitForTimeout(500);
 await page.evaluate(() => scrollTo(0, 0));
 await dragTo('Return library book', '.slot[data-hour="7"]', 3);
 await page.waitForSelector('.slot[data-hour="7"] .tl-ev.late:has-text("Return library book") >> text=7:00am – 7:30am');
+// drag it onto the "Tomorrow" spot that appears while dragging → tomorrow's Anytime, time removed
+await page.waitForTimeout(500);
+await dragTo('Return library book', '.drop-next', null);
+await toastWait('Moved to tomorrow · Anytime');
+assert.equal(await page.locator('.drop-next').count(), 0);
+assert.equal(await page.locator('#view .tl-t, #view .chip-t', { hasText: 'Return library book' }).count(), 0);
+await page.waitForTimeout(500);
+await page.locator('.ws-day').nth(3).click();
+await page.waitForSelector('#view .anytime .chip-any:not(.late):has-text("Return library book")');
+await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click();
 
 await shot('09d-late-and-done');
 await page.locator('.drawer-h').click();
