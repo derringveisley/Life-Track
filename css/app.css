@@ -333,4 +333,6 @@ body.dragging-now .any-strip.none { display: flex; }
 .tl-ev.late { background: color-mix(in srgb, var(--warn) 12%, var(--bg)); border-left-color: var(--warn); }
 .tl-ev.late .tl-t, .tl-ev.late .tl-m { color: var(--warn); }
 .tl-ev { touch-action: manipulation; }
+.chip-was { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--warn); }
+.chip-any.late { background: color-mix(in srgb, var(--warn) 10%, var(--bg)); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
 .chip-any { touch-action: manipulation; }

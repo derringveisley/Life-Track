@@ -336,10 +336,13 @@ await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().ca
 await page.evaluate(() => { location.hash = '#goals'; }); await page.evaluate(() => { location.hash = '#plan'; });
 // it stays in its hour, red
 await page.waitForSelector('.slot[data-hour="8"] .tl-ev.late:has-text("Return library book")');
-assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Return library book' }).count(), 0);
+// … and also as a red chip in Anytime, marked with its time
+await page.waitForSelector('#view .anytime .chip-any.late:has-text("Return library book") >> text=8:00am');
 // drag the late task to a later hour (bottom of the 10am row → 10:45) …
+await page.evaluate(() => scrollTo(0, 0));
 await dragTo('Return library book', '.slot[data-hour="10"]', 40);
 await page.waitForSelector('.slot[data-hour="10"] .tl-ev:not(.late):has-text("Return library book") >> text=10:45am');
+assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Return library book' }).count(), 0);
 // … then move it within that hour block (top of the row → 10:00), keeping its length
 await page.waitForTimeout(500);
 await dragTo('Return library book', '.slot[data-hour="10"]', 3);

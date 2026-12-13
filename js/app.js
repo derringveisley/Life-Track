@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v13';
+const APP_VERSION = 'v14';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -383,10 +383,11 @@ function dayView(d) {
   const wrap = h('div');
   if (d < t) { wrap.append(pastDay(d)); return wrap; }
   if (d === t) { const pc = progressCard(); if (pc) wrap.append(pc); }
-  // Completed items stay where they are (grayed); late ones (time passed, not done) show red in their hour.
+  // Completed items stay where they are (grayed). Late ones (time passed, not done) show red in their
+  // hour AND as a chip in Anytime, marked with their time.
   const items = dayItems(d);
   const timed = items.filter(it => taskTime(it));
-  const untimed = C.sortByDayOrder(state, d, items.filter(it => !taskTime(it)));
+  const untimed = C.sortByDayOrder(state, d, items.filter(it => !taskTime(it) || isLate(it, d)));
   const band = anytimeGroup(d, untimed);
   if (d === t) {
     const gets = C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active' || (g.status === 'done' && g.doneDay === t));
@@ -406,12 +407,17 @@ function anytimeGroup(d, untimed) {
   return h('div', { class: 'any-strip' + (els.length ? '' : ' none') },
     h('span', { class: 'any-lab' }, 'Anytime', openN ? h('b', null, String(openN)) : null), grp);
 }
+function isLate(it, d) {
+  return d === today() && !it.src && !!taskTime(it) && !itemDone(it, d) && endMin(it) <= now().getHours() * 60 + now().getMinutes();
+}
 function anyChip(it, d) {
   const t = today();
   const done = itemDone(it, d);
-  const el = h('div', { class: 'chip-any' + (done ? ' done' : ''), 'data-id': it.id },
+  const tm = taskTime(it);   // set only for a late timed task shown here too
+  const el = h('div', { class: 'chip-any' + (done ? ' done' : '') + (tm ? ' late' : ''), 'data-id': it.id },
     d === t ? h('button', { class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false', 'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done) }) : null,
-    h('button', { class: 'chip-t', type: 'button', 'aria-label': `${it.title}, anytime. Options`, onclick: () => openActions(it, { day: d }) }, it.title));
+    h('button', { class: 'chip-t', type: 'button', 'aria-label': `${it.title}, ${tm ? 'not done at ' + D.hhmmLabel(tm) : 'anytime'}. Options`, onclick: () => openActions(it, { day: d }) },
+      it.title, tm ? h('span', { class: 'chip-was' }, D.hhmmLabel(tm)) : null));
   if (!it.src && !done) el.dataset.drag = 'anytime';
   return el;
 }
@@ -469,7 +475,7 @@ function slotItem(it, d) {
   const done = itemDone(it, d);
   const s0 = toMin(taskTime(it));
   const endLabel = D.hhmmLabel(fromMin(Math.min(Math.max(endMin(it), s0 + 15), 24 * 60 - 1)));
-  const late = d === t && !it.src && !done && endMin(it) <= now().getHours() * 60 + now().getMinutes();
+  const late = isLate(it, d);
   const el = h('div', { class: 'tl-ev' + (it.src ? ' cal' : '') + (done ? ' done' : '') + (late ? ' late' : ''), 'data-id': it.id },
     d === t && !it.src ? h('button', {
       class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false',

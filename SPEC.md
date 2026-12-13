@@ -44,7 +44,8 @@ pulsing = syncing, grey = not connected) that shows words only when something is
   - **Completed items stay where they are and turn gray** (struck through), in the hour rows, the Anytime
     chips and Get today. Tap the check again to undo.
   - **Late items**: today, a timed task whose end time has passed without being checked off stays in its
-    hour, shown in red with "not done". Check it off, or drag it to a later time.
+    hour, shown in red with "not done", **and** as a red chip in Anytime marked with its time. Check off
+    either one, or drag either to a later time (both update).
   - **Moving timed tasks**: hold a task in an hour row and drag it — within the same hour (top of the row =
     :00, then :15, :30, :45 going down) or to another hour, today or later. Its length is kept; the Google
     Calendar event moves with it.
