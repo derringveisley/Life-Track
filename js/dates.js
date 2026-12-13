@@ -34,6 +34,7 @@ export function periodKey(level, k) {
   if (level === 'day') return k;
   if (level === 'week') return weekKey(k);
   if (level === 'quarter') return quarterKey(k);
+  if (level === 'month') return k.slice(0, 7);
   if (level === 'year') return yearKey(k);
   throw new Error('bad level ' + level);
 }
@@ -45,6 +46,7 @@ export function periodStart(level, pk) {
     const [y, q] = pk.split('-Q').map(Number);
     return `${y}-${pad((q - 1) * 3 + 1)}-01`;
   }
+  if (level === 'month') return `${pk}-01`;
   if (level === 'year') return `${pk}-01-01`;
   throw new Error('bad level ' + level);
 }
@@ -56,6 +58,7 @@ export function periodEnd(level, pk) {
     const [y, q] = pk.split('-Q').map(Number);
     return dayKey(new Date(y, q * 3, 0));
   }
+  if (level === 'month') { const [y, m] = pk.split('-').map(Number); return dayKey(new Date(y, m, 0)); }
   if (level === 'year') return `${pk}-12-31`;
   throw new Error('bad level ' + level);
 }
@@ -68,6 +71,7 @@ export const isYearEnd = k => k.endsWith('-12-31');
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const MON_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const DOW_SHORT = DOW;
 
 export function dayLabel(k, withDow = true) {
@@ -79,6 +83,7 @@ export function periodLabel(level, pk) {
   if (level === 'day') return dayLabel(pk);
   if (level === 'week') return 'Week of ' + dayLabel(pk.slice(1), false);
   if (level === 'quarter') return pk.replace(/^(\d+)-Q(\d)$/, 'Q$2 $1');
+  if (level === 'month') { const [y, m] = pk.split('-').map(Number); return MON_LONG[m - 1] + ' ' + y; }
   return pk;
 }
 

@@ -5,7 +5,7 @@ Data lives on the device (IndexedDB). Each person signs into their own Google
 account; the app writes their own Google Sheet and reads/writes their own
 Google Calendar. No claude.ai dependency.
 
-## Sections (in this order everywhere except the opening screen)
+## Sections
 
 | Section | Levels | Notes |
 |---|---|---|
@@ -14,32 +14,50 @@ Google Calendar. No claude.ai dependency.
 | **Tasks** | Daily, Weekly, Quarterly | Recurring, scheduled, or imported from calendar |
 | **Gets** | Today, This Week, Waiting | Shopping list; anything bigger is a Goal |
 
-The app opens to **Schedule → Day → today** (pending reviews/prompts first, then today's tasks and gets).
-Tab bar: Schedule · Goals · Traits · Tasks · Gets.
+The app opens to **Plan → Day → today**. Tab bar (left to right): **Goals · Plan · Lists**.
+Goals includes this week's Traits; Lists holds Tasks and Gets (a Tasks | Gets switch).
 
-## Schedule tab
-- **Day / Week / Quarter** views. Swipe left/right (or ‹ ›) to move between periods; "Back to today" returns.
-- **Today**: interactive, as before. **Future days**: what's due or planned (repeats, one-offs, scheduled,
-  calendar events up to a week ahead, planned items); check-offs open on the day. **Past days**: read-only
-  record of what happened (done with time and number, not done, moved, dropped…); metric corrections allowed.
-- **Week**: "This week, any day" (weekly tasks, weekly sub-goals, weekly gets), then each day of the week.
-- **Quarter**: "This quarter, any time" (quarterly tasks and sub-goals), then each week with a summary; tap to open.
-- **+ on a day** lists open weekly and quarterly tasks and sub-goals for that day's week/quarter. Tapping one
-  **plans** it onto that day (a reminder; one planned day per item). Checking it off that day completes the
-  item itself. If the day passes, the plan lapses and the item stays open in its week/quarter. The sheet
-  records it as missed that day ("✗ (planned)"); the app doesn't show that miss or count it in progress.
-  Weekly tasks can be planned on days in their own week; sub-goals on any later day (they roll over).
-  Or create a new task for that day (repeating tasks created this way start that day).
-- Today's planned weekly/quarterly items appear in the day's **Tasks** list (no separate section).
-- **Priority order**: hold a task in a day's Tasks list, then drag. Order is kept per day; done items sink.
+**Header**: small logo, the period title (e.g. "January 2026"), a sync dot (green = synced,
+pulsing = syncing, grey = not connected) that shows words only when something is wrong
+("Sync issue", "Offline"); tap it to sync. Settings gear.
+
+## Plan tab
+- **Day / Week / Month** views (Month replaced Quarter).
+- **Week strip** (Day and Week views): 7 days Sun–Sat with load dots (green = done, red = missed,
+  dark = to do). Tap a day; swipe the strip to change weeks; "Today" chip returns. Swiping elsewhere moves
+  one day (Day view) or one week (Week view).
+- **Day view**:
+  - **Anytime** tray: untimed tasks for the day, in priority order (hold and drag to reorder).
+  - **Get today** (open gets).
+  - **Timeline**: hour grid (7 AM–10 PM, stretched to fit events), a red "now" line today, timed tasks and
+    calendar events as blocks (overlaps side by side). Tap the circle to complete, the block for actions.
+  - **Drag** (hold 0.4 s): Anytime → timeline gives the task a time (15-min steps, never in the past) and
+    puts it on Google Calendar; timeline/backlog → Anytime removes the time; onto a day in the strip
+    or month grid moves it to that day. Repeating weekly/quarterly tasks can't take a time by drag (edit them).
+    Repeating daily tasks dragged to a time keep the time from then on.
+  - **Today: completed items disappear** from Anytime, the timeline and Get today; a "Completed (n) — show"
+    toggle at the bottom reveals them (and lets you undo). Future days show what's due/planned; past days
+    are a read-only record (metric corrections allowed).
+- **Week view**: each day's items; today hides completed items ("n completed").
+- **Month view**: calendar grid with dots per day; ‹ › change months; tap a day to open it.
+- **Backlog drawer** (pull-up, above the tab bar, shows a count): this week's and this quarter's open
+  weekly/quarterly tasks and sub-goals, plus this week's gets. Drag one onto a day or a time, or tap +
+  to plan it on the selected day. **Planning** puts it on that day (one planned day per item); checking it
+  off that day completes the item. If the day passes, the plan lapses and it returns to the Backlog (the sheet
+  records "✗ (planned)"). Weekly tasks can be planned in their own week; sub-goals on any later day.
+- **+ button** adds a task for the selected day (repeating tasks created this way start that day).
 - **Two boxes on a row**: ✓ complete, and → **reschedule** (any day, week or quarter):
-  - One-off task → a day / a week (no set day) / a quarter (any time); its level becomes that level.
+  - One-off task → a day / a week / a quarter; its level becomes that level.
     Weekly/quarterly tasks picking a day stay at their level and are planned on that day (moved to that
     day's period first if needed). A link that isn't valid at the new level is removed (toast says so).
   - Sub-goal → plan on a day, or move to a later period of its own level.
   - Repeating weekly/quarterly task → plan this period's instance on a day. Repeating daily and calendar
     tasks have no reschedule box.
   - Moving out of a current period is recorded as Moved on the sheet; not counted as carried.
+
+## Lists tab
+- **Tasks**: Today / This week / This quarter (completed ones behind a toggle), Repeating, Coming up.
+- **Gets**: Get today / Get this week / Waiting.
 - **Logo**: a long-nosed bullet train in green brush strokes with a blue windshield, inside a blue-and-green ring, on white.
 
 ## Periods
@@ -54,7 +72,7 @@ Tab bar: Schedule · Goals · Traits · Tasks · Gets.
   entry is from start to target (clamped 0–100%). Each day's entry goes to the goal tab's
   **Progress** column ("194 lb · 30%"); re-entering a day overwrites it; changing the target
   recomputes the percentages. The goal also shows a tally of tasks completed for it this year.
-- **End-of-day check-in**: from a time set in Settings (default 8 PM), Schedule shows a
+- **End-of-day check-in**: from a time set in Settings (default 8 PM), Plan shows a
   "Record today's progress" card for tracked goals without an entry. If a day is missed,
   the next day it asks about yesterday first. Skip dismisses that day. Entries can also be
   made or corrected from the goal page.
@@ -155,7 +173,7 @@ Tab order: one tab per yearly goal (creation order) · Traits · Tasks · Gets �
 - Google sign-in may occasionally show "Reconnect Google"; nothing is lost meanwhile.
 
 ## Tabs
-Left to right: Goals, Schedule, Tasks, Gets, Traits. The app opens on Schedule.
+Left to right: Goals, Plan, Lists. The app opens on Plan.
 
 ## Reminders (Google Calendar alerts)
 - Settings → Reminders (on by default). Needs the Google Calendar app with notifications allowed.

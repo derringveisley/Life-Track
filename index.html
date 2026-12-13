@@ -17,12 +17,12 @@
 </head>
 <body>
 <header class="top">
-  <img class="brand" src="icons/icon.svg" alt="" width="40" height="40">
+  <img class="brand" src="icons/icon.svg" alt="" width="30" height="30">
   <div class="top-l">
-    <h1 id="title">Today</h1>
-    <p id="subtitle" class="muted"></p>
+    <h1 id="title">Plan</h1>
+    <p id="subtitle" class="muted" hidden></p>
   </div>
-  <button id="syncBtn" class="pill" type="button" aria-label="Sync status">Not connected</button>
+  <button id="syncBtn" class="sync off" type="button" aria-label="Sync status"><i class="sync-dot" aria-hidden="true"></i><span class="sync-msg"></span></button>
   <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings">
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8.6 4.6-.1-1.1 2-1.6-2-3.4-2.4.9a8 8 0 0 0-1.9-1.1L15.8 4h-3.9l-.4 2.6c-.7.3-1.3.6-1.9 1.1l-2.4-.9-2 3.4 2 1.6a8 8 0 0 0 0 2.2l-2 1.6 2 3.4 2.4-.9c.6.5 1.2.8 1.9 1.1l.4 2.6h3.9l.4-2.6c.7-.3 1.3-.6 1.9-1.1l2.4.9 2-3.4-2-1.6.1-1.1Z"/></svg>
   </button>
@@ -34,12 +34,12 @@
   <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
 </button>
 
+<aside id="drawer" class="drawer" hidden aria-label="Backlog"></aside>
+
 <nav class="tabs" aria-label="Sections">
-  <a href="#goals" data-tab="goals"><span class="ti">◆</span>Goals</a>
-  <a href="#today" data-tab="today"><span class="ti">●</span>Schedule</a>
-  <a href="#tasks" data-tab="tasks"><span class="ti">✓</span>Tasks</a>
-  <a href="#gets" data-tab="gets"><span class="ti">■</span>Gets</a>
-  <a href="#traits" data-tab="traits"><span class="ti">✦</span>Traits</a>
+  <a href="#goals" data-tab="goals"><svg class="ti" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>Goals</a>
+  <a href="#plan" data-tab="plan"><svg class="ti" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="7" y="13" width="4" height="3.5" rx="1" fill="currentColor"/></svg>Plan</a>
+  <a href="#lists" data-tab="lists"><svg class="ti" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9.5 6.5h11M9.5 12h11M9.5 17.5h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="m3.5 6.5 1.4 1.4 2.4-2.6M3.5 12l1.4 1.4 2.4-2.6M3.5 17.5l1.4 1.4 2.4-2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Lists</a>
 </nav>
 
 <div id="sheet" class="sheet" hidden>

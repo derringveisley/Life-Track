@@ -849,6 +849,41 @@ export function resolvePrompt(state, promptId, choice, now = new Date(), waitDay
   state.prompts.splice(idx, 1);
 }
 
+// ---------- times (drag onto the day timeline) ----------
+
+// Give a task a clock time on `day` (it then shows on the timeline and goes to Google Calendar).
+// Repeating daily tasks get that time on every day they repeat.
+export function setTime(state, id, day, time, now = new Date(), dur = null) {
+  const it = state.items[id];
+  if (!it) throw new Error('Not found');
+  if (it.src) throw new Error('Calendar events are moved in Google Calendar');
+  if (it.kind === 'sub') throw new Error('Sub-goals don’t take a time — they stay in Anytime');
+  if (it.kind !== 'task') throw new Error('Only tasks can have a time');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time || '')) throw new Error('Pick a time');
+  const today = dayKey(now);
+  if (day < today) throw new Error('Pick today or a later day');
+  if (it.status !== 'active') throw new Error('This task is finished');
+  const d = dur || (it.sched && it.sched.dur) || 30;
+  if (it.recur) {
+    if (it.level !== 'day') throw new Error('Repeating weekly or quarterly tasks: edit them to set a time');
+    // series starts on the first day it's due from today (keeps every-N-days in step with the calendar)
+    const probe = { ...it, sched: null };
+    let start = today;
+    for (let i = 0; i < 400; i++) { const k = addDays(today, i); if (isDueOn(probe, k)) { start = k; break; } }
+    if (it.recur.type === 'everyN') it.recur = { ...it.recur, anchor: start };
+    return editItem(state, id, { sched: { date: start, time, dur: d } });
+  }
+  if (it.level === 'day' && it.period !== day) throw new Error('Move it to that day first');
+  if (it.plan) delete it.plan;
+  return editItem(state, id, { sched: { date: day, time, dur: d } });
+}
+
+export function clearTime(state, id) {
+  const it = state.items[id];
+  if (!it || !it.sched) return it;
+  return editItem(state, id, { sched: null });
+}
+
 // ---------- reminders (Google Calendar) ----------
 
 export const REMIND_DEFAULTS = { on: true, every: 3, from: '09:00', to: '21:00', before: 10 };

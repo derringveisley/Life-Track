@@ -6,9 +6,10 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-let ui = getSetting('ui', { tasksTab: 'day', getsTab: 'today' });
-if (!ui.schedLevel) ui.schedLevel = 'day';
-let viewDay = null;                      // day shown on Schedule (null = today)
+let ui = getSetting('ui', { listTab: 'tasks' });
+if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
+if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
+let viewDay = null;                      // day shown on Plan (null = today)
 let sync = { status: conn ? 'idle' : 'off', msg: '', at: null, busy: false };
 let reviewDeferredOn = null;             // day the user tapped "Later"
 let lastDay = null;
@@ -88,9 +89,10 @@ async function runSync() {
 function setSync(status, msg) {
   sync.status = status; sync.msg = msg;
   const b = $('#syncBtn');
-  b.className = 'pill ' + ({ ok: 'ok', err: 'err', busy: 'busy' }[status] || '');
   const label = { off: 'Not connected', idle: 'Ready', busy: 'Syncing…', ok: 'Synced', err: 'Sync issue', offline: 'Offline' }[status];
-  b.textContent = label;
+  b.className = 'sync ' + status;
+  b.querySelector('.sync-msg').textContent = status === 'err' ? 'Sync issue' : status === 'offline' ? 'Offline' : '';
+  b.setAttribute('aria-label', 'Sync: ' + (msg || label));
   b.title = msg || label;
 }
 
@@ -220,34 +222,37 @@ const empty = text => h('div', { class: 'empty' }, text);
 
 // ---------------- views ----------------
 function route() {
-  const hsh = (location.hash || '#today').slice(1);
+  const hsh = (location.hash || '#plan').slice(1);
   if (hsh.startsWith('goal-')) return { name: 'goal', id: hsh.slice(5) };
-  return { name: ['today', 'goals', 'traits', 'tasks', 'gets', 'settings'].includes(hsh) ? hsh : 'today' };
+  if (hsh === 'tasks' || hsh === 'gets') return { name: 'lists', tab: hsh };
+  if (hsh === 'traits') return { name: 'goals', traits: true };
+  return { name: ['plan', 'goals', 'lists', 'settings'].includes(hsh) ? hsh : 'plan' };
 }
 
 function render() {
   if (!state) return;
   const r = route();
+  if (r.tab && ui.listTab !== r.tab) { ui.listTab = r.tab; setSetting('ui', ui); }
   const view = $('#view');
   let node, title, sub = '';
   const t = today();
   switch (r.name) {
     case 'goals': title = 'Goals'; sub = D.yearKey(t); node = viewGoals(); break;
     case 'goal': ({ node, title, sub } = viewGoal(r.id)); break;
-    case 'traits': title = 'Traits'; sub = D.periodLabel('week', D.weekKey(t)); node = viewTraits(); break;
-    case 'tasks': title = 'Tasks'; node = viewTasks(); sub = ui.tasksTab === 'day' ? D.dayLabel(t) : ui.tasksTab === 'week' ? D.periodLabel('week', D.weekKey(t)) : D.periodLabel('quarter', D.quarterKey(t)); break;
-    case 'gets': title = 'Gets'; node = viewGets(); break;
+    case 'lists': title = 'Lists'; node = viewLists(); break;
     case 'settings': title = 'Settings'; node = viewSettings(); break;
-    default: ({ title, sub } = schedTitle()); node = viewSchedule();
+    default: ({ title, sub } = planTitle()); node = viewPlan();
   }
   $('#title').textContent = title;
   $('#subtitle').textContent = sub;
+  $('#subtitle').hidden = !sub;
   view.replaceChildren(node);
   for (const a of document.querySelectorAll('.tabs a')) {
     const on = a.dataset.tab === r.name || (r.name === 'goal' && a.dataset.tab === 'goals');
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  $('#fab').hidden = r.name === 'settings' || (r.name === 'today' && schedIsPast());
+  $('#fab').hidden = r.name === 'settings' || (r.name === 'plan' && ui.schedLevel === 'day' && anchor() < t);
+  renderDrawer(r.name === 'plan');
 }
 
 function promptBanner() {
@@ -257,25 +262,16 @@ function promptBanner() {
     h('button', { class: 'btn primary', type: 'button', onclick: openReview }, 'Review'));
 }
 
-// ----- Schedule (day / week / quarter, swipe between periods) -----
+// ----- Plan (day / week / month) -----
 const anchor = () => viewDay || today();
 const schedPk = () => D.periodKey(ui.schedLevel, anchor());
 const curPk = () => D.periodKey(ui.schedLevel, today());
 function schedIsPast() { return schedPk() < curPk(); }
+let showDone = false;      // reveal today's completed items
+let drawerOpen = false;    // backlog drawer expanded
 
-function schedTitle() {
-  const lvl = ui.schedLevel, pk = schedPk(), t = today();
-  const rel = pk === curPk() ? 0 : pk === D.periodKey(lvl, schedStep(t, 1)) ? 1 : pk === D.periodKey(lvl, schedStep(t, -1)) ? -1 : null;
-  if (lvl === 'day') {
-    const names = { 0: 'Today', 1: 'Tomorrow', '-1': 'Yesterday' };
-    return rel !== null ? { title: names[rel], sub: D.dayLabel(pk) } : { title: D.dayLabel(pk), sub: pk.slice(0, 4) };
-  }
-  const s0 = D.periodStart(lvl, pk), e0 = D.periodEnd(lvl, pk);
-  const range = `${D.dayLabel(s0, false)} – ${D.dayLabel(e0, false)}`;
-  const word = lvl === 'week' ? 'week' : 'quarter';
-  const names = { 0: `This ${word}`, 1: `Next ${word}`, '-1': `Last ${word}` };
-  if (rel !== null) return { title: names[rel], sub: lvl === 'quarter' ? `${D.periodLabel('quarter', pk)} · ${range}` : range };
-  return { title: lvl === 'week' ? D.periodLabel('week', pk) : D.periodLabel('quarter', pk), sub: lvl === 'week' ? range : range + ' ' + pk.slice(0, 4) };
+function planTitle() {
+  return { title: D.periodLabel('month', D.periodKey('month', anchor())), sub: '' };
 }
 
 // The anchor day `n` periods away from day k at the current level.
@@ -286,48 +282,36 @@ function schedStep(k, n) {
   for (let i = 0; i < Math.abs(n); i++) pk = n > 0 ? D.nextPeriod(lvl, pk) : D.periodKey(lvl, D.addDays(D.periodStart(lvl, pk), -1));
   return pk === D.periodKey(lvl, today()) ? today() : D.periodStart(lvl, pk);
 }
-
-function schedGo(n) {
-  const next = schedStep(anchor(), n);
-  viewDay = next === today() ? null : next;
+function setAnchor(d) { viewDay = !d || d === today() ? null : d; }
+function schedGo(n) { setAnchor(schedStep(anchor(), n)); render(); window.scrollTo(0, 0); }
+function weekGo(n) {
+  if (ui.schedLevel === 'day') setAnchor(D.addDays(anchor(), 7 * n));
+  else setAnchor(schedStep(anchor(), n));
   render();
-  window.scrollTo(0, 0);
 }
 function schedOpen(level, day) {
   ui.schedLevel = level; setSetting('ui', ui);
-  viewDay = day && day !== today() ? day : null;
-  if (location.hash && location.hash !== '#today') location.hash = '#today'; else render();
+  setAnchor(day);
+  if (route().name !== 'plan') location.hash = '#plan'; else render();
   window.scrollTo(0, 0);
 }
+const dayWord = d => d === today() ? 'today' : d === D.addDays(today(), 1) ? 'tomorrow' : D.dayLabel(d);
 
-function schedNav() {
-  const atNow = schedPk() === curPk();
-  const nowWord = { day: 'Today', week: 'This week', quarter: 'This quarter' }[ui.schedLevel];
-  return h('div', null,
-    segmented([['day', 'Day'], ['week', 'Week'], ['quarter', 'Quarter']], ui.schedLevel, v => {
-      ui.schedLevel = v; setSetting('ui', ui);
-      const a = anchor();
-      viewDay = D.periodKey(v, a) === D.periodKey(v, today()) ? null : (v === 'day' ? a : D.periodStart(v, D.periodKey(v, a)));
-      render();
-    }),
-    h('div', { class: 'pager' },
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous', onclick: () => schedGo(-1) }, '‹'),
-      atNow ? h('span', { class: 'muted' }, 'Swipe to see other ' + (ui.schedLevel === 'day' ? 'days' : ui.schedLevel + 's'))
-        : h('button', { class: 'chip', type: 'button', onclick: () => { viewDay = null; render(); } }, 'Back to ' + nowWord.toLowerCase()),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next', onclick: () => schedGo(1) }, '›')));
-}
-
-function viewSchedule() {
-  const wrap = h('div');
+function viewPlan() {
+  const wrap = h('div', { class: 'plan' });
   wrap.append(promptBanner() || '');
   if (!conn) wrap.append(h('div', { class: 'banner' }, h('p', null, 'Connect your Google Sheet to record progress and sync your calendar.'), h('a', { class: 'btn', href: '#settings' }, 'Set up')));
-  wrap.append(schedNav());
-  const lvl = ui.schedLevel, pk = schedPk();
-  if (lvl === 'day') {
-    const d = anchor(), t = today();
-    wrap.append(d === t ? todayContent() : d > t ? futureDay(d) : pastDay(d));
-  } else if (lvl === 'week') wrap.append(weekView(pk));
-  else wrap.append(quarterView(pk));
+  wrap.append(segmented([['day', 'Day'], ['week', 'Week'], ['month', 'Month']], ui.schedLevel, v => {
+    const a = anchor();
+    ui.schedLevel = v; setSetting('ui', ui);
+    setAnchor(D.periodKey(v, a) === D.periodKey(v, today()) ? today() : (v === 'day' ? a : D.periodStart(v, D.periodKey(v, a))));
+    render();
+  }));
+  const lvl = ui.schedLevel;
+  if (lvl !== 'month') wrap.append(weekStrip());
+  if (lvl === 'day') wrap.append(dayView(anchor()));
+  else if (lvl === 'week') wrap.append(weekView(schedPk()));
+  else wrap.append(monthView(schedPk()));
   return wrap;
 }
 
@@ -339,55 +323,156 @@ function dayItems(d) {
   return out;
 }
 const isPlannedOn = (it, d) => !!(it.plan && it.plan.day === d && C.isPlannable(it));
+const itemDone = (it, d) => it.kind === 'sub' ? it.status === 'done' : C.isDoneOn(state, it, d);
 // Row for an item on today: tasks (incl. planned weekly/quarterly tasks) or planned sub-goals.
 function dayRow(it, d, timeCol = false) {
   return it.kind === 'sub' ? plannedRow(it, d) : taskRow(it, d, { timeCol, context: 'today' });
 }
-// Priority order for a day; done items sink to the bottom.
-function orderedDay(d, items) {
-  const isDone = it => it.kind === 'sub' ? it.status === 'done' : C.isDoneOn(state, it, d);
-  const o = C.sortByDayOrder(state, d, items);
-  return [...o.filter(x => !isDone(x)), ...o.filter(isDone)];
-}
-function reorderable(ul, d) { if (ul) { ul.classList.add('reorder'); ul.dataset.day = d; } return ul; }
 
-function todayContent() {
+// How busy a day is (for the week strip and month grid).
+function dayLoad(d) {
+  const t = today();
+  const good = r => ['done', 'subdone', 'goaldone'].includes(r.status);
+  if (d < t) {
+    let done = 0, missed = 0;
+    for (const r of C.recordsOn(state, d)) { if (r.kind === 'trait') continue; if (good(r)) done++; else if (r.status === 'missed') missed++; }
+    return { open: 0, done, missed };
+  }
+  let open = dayItems(d).filter(it => !itemDone(it, d)).length;
+  if (d === t) open += C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active').length;
+  const done = d === t ? C.recordsOn(state, d).filter(good).length : 0;
+  return { open, done, missed: 0 };
+}
+function dots(l) {
+  const out = [];
+  for (let i = 0; i < Math.min(3, l.open); i++) out.push(h('i', { class: 'dot' }));
+  if (l.done && !l.open) out.push(h('i', { class: 'dot good' }));
+  if (l.missed) out.push(h('i', { class: 'dot bad' }));
+  return h('span', { class: 'dots', 'aria-hidden': 'true' }, out);
+}
+const loadWords = l => l.open ? `, ${l.open} to do` : l.missed ? `, ${l.done} done, ${l.missed} missed` : l.done ? `, ${l.done} done` : '';
+
+// Seven days across the top: tap a day, swipe to change weeks. Days are drop targets.
+function weekStrip() {
+  const a = anchor(), t = today(), ws = D.weekStart(a);
+  const sel = ui.schedLevel === 'day' ? a : null;
+  const cells = [];
+  for (let i = 0; i < 7; i++) {
+    const d = D.addDays(ws, i), l = dayLoad(d);
+    cells.push(h('button', {
+      class: 'ws-day' + (d === t ? ' today' : '') + (d === sel ? ' sel' : '') + (d < t ? ' past' : ''), type: 'button',
+      'data-drop-day': d >= t ? d : null, 'aria-pressed': d === sel ? 'true' : 'false', 'aria-label': D.dayLabel(d) + loadWords(l),
+      onclick: () => schedOpen('day', d),
+    }, h('span', { class: 'ws-dow' }, DOWS[i].slice(0, 1)), h('span', { class: 'ws-num' }, String(+d.slice(8))), dots(l)));
+  }
+  const thisWeek = D.weekKey(a) === D.weekKey(t);
+  return h('div', { class: 'wstrip-wrap' },
+    h('div', { class: 'wstrip', 'data-strip': '1' }, cells),
+    h('div', { class: 'ws-foot' },
+      h('span', { class: 'muted small' }, ui.schedLevel === 'week' ? `${D.dayLabel(ws, false)} – ${D.dayLabel(D.addDays(ws, 6), false)}` : dayHeading(a)),
+      !thisWeek || (ui.schedLevel === 'day' && a !== t) ? h('button', { class: 'chip small-chip', type: 'button', onclick: () => schedOpen(ui.schedLevel, t) }, 'Today') : null));
+}
+function dayHeading(d) {
+  const t = today();
+  return d === t ? 'Today · ' + D.dayLabel(d) : d === D.addDays(t, 1) ? 'Tomorrow · ' + D.dayLabel(d) : d === D.addDays(t, -1) ? 'Yesterday · ' + D.dayLabel(d) : D.dayLabel(d);
+}
+
+function dayView(d) {
   const t = today();
   const wrap = h('div');
-  const items = dayItems(t);
-  const pc = progressCard();
-  if (pc) wrap.append(pc);
-  const timed = items.filter(taskTime).sort((a, b) => taskTime(a).localeCompare(taskTime(b)));
-  const untimed = orderedDay(t, items.filter(x => !taskTime(x)));
-  if (timed.length) wrap.append(sec('Calendar', null, list(timed.map(it => dayRow(it, t, true)))));
-  wrap.append(sec('Tasks', linkBtn('Add', () => openPlanner(t)),
-    reorderable(list(untimed.map(it => dayRow(it, t))), t) || empty('No tasks for today. Tap + to add one or plan one from this week.')));
-  if (untimed.length > 1) wrap.append(h('p', { class: 'hint' }, 'Hold a task, then drag to set its priority.'));
-  const gets = C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active' || g.doneDay === t);
-  wrap.append(sec('Gets today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })),
-    list(gets.map(getRow)) || empty('Nothing to get today.')));
-  const wk = D.weekKey(t);
-  const weekTasks = C.listFor(state, 'task', 'week', wk).filter(x => !C.isDoneOn(state, x, t) && !(x.sched && x.sched.date === t) && !isPlannedOn(x, t));
-  const weekGets = C.listFor(state, 'get', 'week', wk).filter(g => g.status === 'active');
-  if (weekTasks.length || weekGets.length) {
-    wrap.append(sec('Still this week', linkBtn('Week', () => schedOpen('week')),
-      list([...weekTasks.map(it => taskRow(it, t)), ...weekGets.map(getRow)])));
+  if (d < t) { wrap.append(pastDay(d)); return wrap; }
+  if (d === t) { const pc = progressCard(); if (pc) wrap.append(pc); }
+  const items = dayItems(d);
+  const open = d === t ? items.filter(it => !itemDone(it, d)) : items;
+  const done = d === t ? items.filter(it => itemDone(it, d)) : [];
+  const timed = open.filter(taskTime);
+  const untimed = C.sortByDayOrder(state, d, open.filter(x => !taskTime(x)));
+  const rows = untimed.map(it => {
+    const li = d === t ? dayRow(it, d) : peekRow(it, d);
+    if (!it.src) li.dataset.drag = 'anytime';
+    return li;
+  });
+  const ul = h('ul', { class: 'list anytime', 'data-day': d }, rows.length ? rows : h('li', { class: 'empty-li' }, d === t ? 'Nothing left without a time. Pull tasks up from Backlog or tap +.' : 'Nothing yet. Drag something here from Backlog or tap +.'));
+  wrap.append(sec('Anytime', linkBtn('Add', () => openForm({ kind: 'task', level: 'day', day: d })), ul,
+    rows.length ? h('p', { class: 'hint' }, rows.length > 1 ? 'Hold a task to drag it: up or down for priority, onto the timeline for a time, or onto a day.' : 'Hold a task to drag it onto the timeline for a time, or onto another day.') : null));
+  if (d === t) {
+    const gets = C.listFor(state, 'get', 'today', t);
+    const openGets = gets.filter(g => g.status === 'active');
+    if (openGets.length) wrap.append(sec('Get today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })), list(openGets.map(getRow))));
+    done.push(...gets.filter(g => g.status === 'done' && g.doneDay === t));
   }
-  const traits = activeTraits();
-  if (traits.length) wrap.append(sec('This week I am', null, h('div', null, traits.map(tr => h('a', { class: 'card trait', href: '#traits' }, h('h3', { style: 'margin:0' }, tr.title))))));
+  wrap.append(timeline(d, timed));
+  if (d > t && D.diffDays(t, d) > 7) wrap.append(h('p', { class: 'hint' }, 'Google Calendar events show up to a week ahead.'));
+  if (done.length) wrap.append(doneSection(done, d));
   return wrap;
 }
 
-function futureDay(d) {
-  const wrap = h('div');
-  const items = dayItems(d);
-  const timed = items.filter(taskTime).sort((a, b) => taskTime(a).localeCompare(taskTime(b)));
-  const untimed = orderedDay(d, items.filter(x => !taskTime(x)));
-  if (timed.length) wrap.append(sec('Calendar', null, list(timed.map(it => peekRow(it, d, true)))));
-  wrap.append(sec('Tasks', linkBtn('Add', () => openPlanner(d)),
-    reorderable(list(untimed.map(it => peekRow(it, d))), d) || empty('Nothing planned yet. Tap + to plan something for this day.')));
-  wrap.append(h('p', { class: 'hint' }, 'You can check these off on the day.' + (D.diffDays(today(), d) > 7 ? ' Google Calendar events show up to a week ahead.' : '')));
-  return wrap;
+function doneSection(items, d) {
+  const n = items.length;
+  return h('section', { class: 'sec done-sec' },
+    h('button', { class: 'link done-toggle', type: 'button', 'aria-expanded': showDone ? 'true' : 'false', onclick: () => { showDone = !showDone; render(); } },
+      showDone ? `Hide completed (${n})` : `Completed (${n}) — show`),
+    showDone ? list(items.map(it => it.kind === 'get' ? getRow(it) : dayRow(it, d, !!taskTime(it)))) : null);
+}
+
+// ----- timeline -----
+const HOUR_PX = 56;
+const toMin = t => { const [a, b] = t.split(':').map(Number); return a * 60 + b; };
+const fromMin = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function endMin(it) {
+  const s = toMin(taskTime(it));
+  if (it.endTime) { const e = toMin(it.endTime); return e > s ? e : s + 30; }
+  return s + ((it.sched && it.sched.dur) || 30);
+}
+const hourLabel = hr => hr === 0 || hr === 24 ? '12am' : hr < 12 ? hr + 'am' : hr === 12 ? '12pm' : (hr - 12) + 'pm';
+
+function timeline(d, timed) {
+  let from = 7, to = 22;
+  if (d === today()) from = Math.min(from, now().getHours());
+  for (const it of timed) { from = Math.min(from, Math.floor(toMin(taskTime(it)) / 60)); to = Math.max(to, Math.ceil(endMin(it) / 60)); }
+  to = Math.min(24, to);
+  const area = h('div', { class: 'tl-area', 'data-tl-day': d, 'data-from': from, 'data-to': to });
+  const grid = h('div', { class: 'tl', style: `height:${(to - from) * HOUR_PX}px` });
+  for (let hr = from; hr < to; hr++) grid.append(h('div', { class: 'tl-hour', style: `top:${(hr - from) * HOUR_PX}px` }, h('span', { class: 'tl-label' }, hourLabel(hr))));
+  grid.append(area);
+  // side-by-side columns for overlapping events
+  const evs = timed.map(it => ({ it, s: toMin(taskTime(it)), e: Math.max(endMin(it), toMin(taskTime(it)) + 15) })).sort((a, b) => a.s - b.s || b.e - a.e);
+  let cluster = [], end = -1;
+  const flush = () => {
+    const cols = [];
+    for (const ev of cluster) { let c = cols.findIndex(x => x <= ev.s); if (c < 0) { c = cols.length; cols.push(0); } cols[c] = ev.e; ev.col = c; }
+    for (const ev of cluster) { ev.ncol = cols.length; area.append(tlBlock(ev, d, from)); }
+    cluster = [];
+  };
+  for (const ev of evs) { if (cluster.length && ev.s >= end) { flush(); end = -1; } cluster.push(ev); end = Math.max(end, ev.e); }
+  if (cluster.length) flush();
+  if (d === today()) {
+    const n = now(), m = n.getHours() * 60 + n.getMinutes();
+    if (m >= from * 60 && m <= to * 60) area.append(h('div', { class: 'tl-now', style: `top:${(m - from * 60) / 60 * HOUR_PX}px`, 'aria-hidden': 'true' }));
+  }
+  return h('section', { class: 'sec' }, h('div', { class: 'sec-h' }, h('h2', null, 'Timeline')),
+    timed.length ? null : h('p', { class: 'hint', style: 'margin:0 0 6px' }, 'Nothing at a set time. Drag a task here to give it one.'),
+    grid);
+}
+
+function tlBlock(ev, d, from) {
+  const { it } = ev;
+  const t = today();
+  const done = itemDone(it, d);
+  const top = (ev.s - from * 60) / 60 * HOUR_PX, height = Math.max(26, (ev.e - ev.s) / 60 * HOUR_PX - 2);
+  const w = 100 / ev.ncol;
+  const endLabel = D.hhmmLabel(fromMin(Math.min(ev.e, 24 * 60 - 1)));
+  return h('div', {
+    class: 'tl-ev' + (it.src ? ' cal' : '') + (done ? ' done' : '') + (height < 40 ? ' short' : '') + (ev.ncol > 1 ? ' narrow' : ''), 'data-id': it.id,
+    style: `top:${top}px;height:${height}px;left:calc(${ev.col * w}% + 2px);width:calc(${w}% - 4px)`,
+  },
+    d === t && !it.src ? h('button', {
+      class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false',
+      'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done),
+    }) : null,
+    h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${D.hhmmLabel(taskTime(it))}. Options`, onclick: () => openActions(it, { day: d }) },
+      h('span', { class: 'tl-t' }, it.title),
+      h('span', { class: 'tl-m' }, `${D.hhmmLabel(taskTime(it))} – ${endLabel}`, it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '')));
 }
 
 function pastDay(d) {
@@ -395,76 +480,91 @@ function pastDay(d) {
   return h('div', null, sec('What happened', null, list(recs.map(recRow)) || empty('Nothing recorded this day.')));
 }
 
-function dayHead(d) {
-  const t = today();
-  const label = d === t ? 'Today · ' + D.dayLabel(d) : d === D.addDays(t, 1) ? 'Tomorrow · ' + D.dayLabel(d) : D.dayLabel(d);
-  return linkBtn(label, () => schedOpen('day', d));
-}
-
 function weekView(wk) {
   const wrap = h('div');
-  const t = today(), cur = D.weekKey(t), start = wk.slice(1);
-  if (wk >= cur) {
-    const tasks = C.listFor(state, 'task', 'week', wk);
-    const subs = Object.values(state.items).filter(x => x.kind === 'sub' && x.level === 'week' &&
-      ((x.status === 'active' && x.period <= wk) || (x.status === 'done' && x.period === wk && x.doneDay >= start)));
-    const gets = C.listFor(state, 'get', 'week', wk).filter(g => g.status === 'active' || (g.doneDay && g.doneDay >= start));
-    const rows = [...subs.map(s => plannedRow(s, wk === cur ? t : start, { list: true })), ...tasks.map(it => wk === cur ? taskRow(it, t, { planTag: true }) : peekRow(it, start, false, { planTag: true })), ...gets.map(getRow)];
-    wrap.append(sec('This week, any day', linkBtn('Add', () => openForm({ kind: 'task', level: 'week', day: wk === cur ? t : start })),
-      list(rows) || empty('No weekly tasks or sub-goals.')));
-  }
+  const t = today(), start = wk.slice(1);
   for (let i = 0; i < 7; i++) {
     const d = D.addDays(start, i);
-    let body;
+    let body, doneN = 0;
     if (d < t) {
       const recs = C.recordsOn(state, d).filter(r => r.kind !== 'trait');
       body = list(recs.map(recRow)) || h('p', { class: 'muted small' }, 'Nothing recorded.');
     } else {
-      const items = dayItems(d).sort((a, b) => (taskTime(a) || '99').localeCompare(taskTime(b) || '99') || a.createdAt.localeCompare(b.createdAt));
+      let items = dayItems(d).sort((a, b) => (taskTime(a) || '99').localeCompare(taskTime(b) || '99') || a.createdAt.localeCompare(b.createdAt));
+      if (d === t) { doneN = items.filter(it => itemDone(it, d)).length; items = items.filter(it => !itemDone(it, d)); }
       body = list(items.map(it => d === t ? dayRow(it, d, !!taskTime(it)) : peekRow(it, d, !!taskTime(it))))
-        || h('p', { class: 'muted small' }, 'Nothing yet.');
+        || h('p', { class: 'muted small' }, d === t && doneN ? 'All done.' : 'Nothing yet.');
     }
-    wrap.append(h('section', { class: 'sec day-sec' + (d === t ? ' now' : '') }, h('div', { class: 'sec-h' }, dayHead(d),
-      d >= t ? linkBtn('+', () => openPlanner(d)) : null), body));
+    wrap.append(h('section', { class: 'sec day-sec' + (d === t ? ' now' : ''), 'data-drop-day': d >= t ? d : null },
+      h('div', { class: 'sec-h' }, linkBtn(dayHeading(d), () => schedOpen('day', d)),
+        d >= t ? linkBtn('+', () => openForm({ kind: 'task', level: 'day', day: d })) : null),
+      body, doneN ? h('p', { class: 'muted small' }, `${doneN} completed`) : null));
   }
   return wrap;
 }
 
-function quarterView(qk) {
-  const wrap = h('div');
-  const t = today(), cur = D.quarterKey(t);
-  const qs = D.periodStart('quarter', qk), qe = D.periodEnd('quarter', qk);
-  if (qk >= cur) {
-    const tasks = C.listFor(state, 'task', 'quarter', qk);
-    const subs = Object.values(state.items).filter(x => x.kind === 'sub' && x.level === 'quarter' &&
-      ((x.status === 'active' && x.period <= qk) || (x.status === 'done' && x.period === qk && x.doneDay >= qs)));
-    const rows = [...subs.map(s => plannedRow(s, qk === cur ? t : qs, { list: true })), ...tasks.map(it => qk === cur ? taskRow(it, t, { planTag: true }) : peekRow(it, qs, false, { planTag: true }))];
-    wrap.append(sec('This quarter, any time', linkBtn('Add', () => openForm({ kind: 'task', level: 'quarter', day: qk === cur ? t : qs })),
-      list(rows) || empty('No quarterly tasks or sub-goals.')));
+function monthView(mk) {
+  const t = today(), ms = D.periodStart('month', mk), me = D.periodEnd('month', mk);
+  const grid = h('div', { class: 'mv-grid', 'data-strip': '1' });
+  for (const w of DOWS) grid.append(h('div', { class: 'mv-dow', 'aria-hidden': 'true' }, w.slice(0, 1)));
+  for (let d = D.weekStart(ms); !(d > me && D.weekday(d) === 0); d = D.addDays(d, 1)) {
+    const inM = d >= ms && d <= me, l = dayLoad(d);
+    grid.append(h('button', {
+      class: 'mv-day' + (inM ? '' : ' out') + (d === t ? ' today' : '') + (d < t ? ' past' : ''), type: 'button',
+      'data-drop-day': d >= t ? d : null, 'aria-label': D.dayLabel(d) + loadWords(l), onclick: () => schedOpen('day', d),
+    }, h('span', { class: 'mv-num' }, String(+d.slice(8))), dots(l)));
   }
-  const weeks = [];
-  for (let w = D.weekKey(qs); w.slice(1) <= qe; w = D.nextPeriod('week', w)) weeks.push(w);
-  const rows = weeks.map(w => {
-    const ws = w.slice(1);
-    let done = 0, missed = 0, planned = 0;
-    for (let i = 0; i < 7; i++) {
-      const d = D.addDays(ws, i);
-      if (d < qs || d > qe) continue;
-      if (d < t) for (const r of C.recordsOn(state, d)) { if (r.kind === 'trait') continue; if (['done', 'subdone', 'goaldone'].includes(r.status)) done++; else if (r.status === 'missed') missed++; }
-      else planned += dayItems(d).filter(it => !C.isDoneOn(state, it, d)).length;
-      if (d === t) for (const r of C.recordsOn(state, d)) if (['done', 'subdone', 'goaldone'].includes(r.status)) done++;
-    }
-    const bits = [];
-    if (done) bits.push(`${done} done`);
-    if (missed) bits.push(`${missed} not done`);
-    if (planned) bits.push(`${planned} to do`);
-    return h('li', { class: 'row tap' + (w === D.weekKey(t) ? ' now' : ''), onclick: () => schedOpen('week', ws < t && D.weekKey(t) === w ? t : ws) },
-      h('div', { class: 'body' }, h('div', { class: 't' }, D.periodLabel('week', w) + (w === D.weekKey(t) ? ' (this week)' : '')),
-        h('div', { class: 'm' }, bits.length ? bits.join(' · ') : 'Nothing yet')),
-      h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
-  });
-  wrap.append(sec('Weeks', null, list(rows)));
-  return wrap;
+  return h('div', null,
+    h('div', { class: 'mv-head' },
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous month', onclick: () => schedGo(-1) }, '‹'),
+      h('span', { class: 'mv-mid' }, mk !== curPk() ? h('button', { class: 'chip small-chip', type: 'button', onclick: () => schedOpen('month', t) }, 'Back to this month') : null),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next month', onclick: () => schedGo(1) }, '›')),
+    grid,
+    h('p', { class: 'hint' }, 'Dots show what’s left to do; green means all done, red means something was missed. Tap a day to open it.'));
+}
+
+// ----- backlog drawer (weekly & quarterly items not tied to a day) -----
+function drawerDay() { return ui.schedLevel === 'day' && anchor() >= today() ? anchor() : today(); }
+function renderDrawer(on) {
+  const el = $('#drawer');
+  document.body.classList.toggle('has-drawer', !!on);
+  if (!on) { el.hidden = true; el.replaceChildren(); return; }
+  const t = today(), d = drawerDay();
+  const cands = C.planCandidates(state, d, t);
+  const weekGets = C.listFor(state, 'get', 'week', D.weekKey(t)).filter(g => g.status === 'active');
+  const n = cands.length + weekGets.length;
+  el.hidden = false;
+  el.classList.toggle('open', drawerOpen);
+  const handle = h('button', { class: 'drawer-h', type: 'button', 'aria-expanded': drawerOpen ? 'true' : 'false', onclick: () => { drawerOpen = !drawerOpen; renderDrawer(true); } },
+    h('span', { class: 'grip', 'aria-hidden': 'true' }),
+    h('span', { class: 'drawer-title' }, 'Backlog'),
+    h('span', { class: 'count' }, String(n)),
+    h('span', { class: 'drawer-chev', 'aria-hidden': 'true' }, drawerOpen ? '▾' : '▴'));
+  if (!drawerOpen) { el.replaceChildren(handle); return; }
+  const row = it => {
+    const meta = [h('span', null, `${levelName[it.level]} ${it.kind === 'sub' ? 'sub-goal' : 'task'}`)];
+    if (it.recur) meta.push(h('span', null, '↻ ', repeatLabel(it)));
+    if (it.plan && it.plan.day >= t) meta.push(h('span', null, '📌 ' + D.dayLabel(it.plan.day)));
+    if (it.carried) meta.push(h('span', null, `Rolled over ${it.carried}×`));
+    const tag = chainTag(it); if (tag) meta.push(tag);
+    return h('li', { class: 'row', 'data-id': it.id, 'data-drag': 'backlog' },
+      h('span', { class: 'grab', 'aria-hidden': 'true' }, '⋮⋮'),
+      h('div', { class: 'body' }, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, meta)),
+      h('button', { class: 'plus-btn', type: 'button', 'aria-label': `Plan ${it.title} for ${dayWord(d)}`, onclick: () => planFromBacklog(it, d) }, '+'));
+  };
+  const weekly = cands.filter(x => x.level === 'week'), quarterly = cands.filter(x => x.level === 'quarter');
+  const body = h('div', { class: 'drawer-b' },
+    h('p', { class: 'hint', style: 'margin-top:0' }, `Tap + to plan for ${dayWord(d)}, or hold and drag onto a day or a time.`),
+    weekly.length ? sec('This week', linkBtn('Add', () => openForm({ kind: 'task', level: 'week' })), list(weekly.map(row))) : null,
+    quarterly.length ? sec('This quarter', linkBtn('Add', () => openForm({ kind: 'task', level: 'quarter' })), list(quarterly.map(row))) : null,
+    weekGets.length ? sec('Get this week', null, list(weekGets.map(getRow))) : null,
+    n ? null : empty('Nothing waiting. Weekly and quarterly tasks and sub-goals show here until you plan them onto a day.'),
+    n && !weekly.length ? h('div', { class: 'adds' }, h('button', { class: 'chip', type: 'button', onclick: () => openForm({ kind: 'task', level: 'week' }) }, '+ Weekly task')) : null);
+  el.replaceChildren(handle, body);
+}
+function planFromBacklog(it, d) {
+  act(() => C.planItem(state, it.id, d, now()));
+  toast(`Planned for ${dayWord(d)}`);
 }
 
 // Read-only row for a day that isn't today (future preview).
@@ -524,31 +624,6 @@ function recRow(r) {
     canFix ? h('button', { class: 'link', type: 'button', onclick: () => openCorrection({ value: r.value, day: r.day, recId: r.id }, it) }, 'Correct') : null);
 }
 
-// "+" on a day: plan an existing weekly/quarterly item onto it, or create a new task for that day.
-function openPlanner(d) {
-  const t = today();
-  if (d < t) return;
-  const cands = C.planCandidates(state, d, t);
-  const pick = it => act(() => { C.planItem(state, it.id, d, now()); closeSheet(); toast(`Planned for ${d === t ? 'today' : D.dayLabel(d)}`); });
-  const row = it => {
-    const meta = [h('span', null, `${levelName[it.level]} ${it.kind === 'sub' ? 'sub-goal' : 'task'}`)];
-    if (it.recur) meta.push(h('span', null, '↻ ', repeatLabel(it)));
-    if (it.plan && it.plan.day >= t) meta.push(h('span', null, '📌 now ' + D.dayLabel(it.plan.day)));
-    const tag = chainTag(it); if (tag) meta.push(tag);
-    return h('li', { class: 'row tap', onclick: () => pick(it) },
-      h('span', { class: 'plus', 'aria-hidden': 'true' }, '+'),
-      h('div', { class: 'body' }, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, meta)));
-  };
-  const weekly = cands.filter(x => x.level === 'week'), quarterly = cands.filter(x => x.level === 'quarter');
-  const body = h('div', null,
-    h('button', { class: 'btn primary block', type: 'button', onclick: () => { closeSheet(); openForm({ kind: 'task', level: 'day', day: d }); } }, d === t ? 'New task or get' : 'New task for this day'),
-    weekly.length ? sec(`This week’s goals and tasks`, null, list(weekly.map(row))) : null,
-    quarterly.length ? sec(`This quarter’s goals and tasks`, null, list(quarterly.map(row))) : null,
-    cands.length ? h('p', { class: 'hint' }, 'Tap one to plan it for this day. Checking it off that day completes it.')
-      : h('p', { class: 'hint' }, 'Open weekly and quarterly tasks and sub-goals will show here so you can plan them onto a day.'));
-  openSheet(d === t ? 'Add to today' : 'Plan ' + D.dayLabel(d), body);
-}
-
 // The second box: move an item to another day, week or quarter.
 function openReschedule(it) {
   const t = today();
@@ -605,12 +680,6 @@ function openReschedule(it) {
   openSheet('Reschedule', h('div', null, parts));
 }
 
-function sortTasks(a, b) {
-  const ad = C.isDoneOn(state, a, today()), bd = C.isDoneOn(state, b, today());
-  if (ad !== bd) return ad ? 1 : -1;
-  return a.createdAt.localeCompare(b.createdAt);
-}
-
 function activeTraits() {
   const wk = D.weekKey(today());
   return Object.values(state.items).filter(x => x.kind === 'trait' && x.status === 'active' && x.period === wk)
@@ -627,6 +696,7 @@ function viewGoals() {
   wrap.append(promptBanner() || '');
   wrap.append(sec('Yearly goals', linkBtn('Add goal', () => openForm({ kind: 'goal', level: 'year' })),
     active.length ? h('div', null, active.map(g => goalCard(g, y))) : empty('No goals yet. A goal is something you want to accomplish this year — “Lose 20 lb”, “Learn piano”, “Buy a car”.')));
+  wrap.append(traitsSection());
   if (closed.length) wrap.append(sec('Finished & dropped', null, h('div', null, closed.map(g => goalCard(g, y)))));
   return wrap;
 }
@@ -841,16 +911,15 @@ function drawChart(svg, series, metric) {
 }
 
 // ----- Traits -----
-function viewTraits() {
-  const wrap = h('div');
-  wrap.append(promptBanner() || '');
+function traitsSection() {
+  const wrap = h('div', { id: 'traits' });
   const traits = activeTraits();
-  wrap.append(sec('This week', linkBtn('Add trait', () => openForm({ kind: 'trait', level: 'week' })),
+  wrap.append(sec('This week I am', linkBtn('Add trait', () => openForm({ kind: 'trait', level: 'week' })),
     traits.length ? h('div', null, traits.map(traitCard)) :
       empty('Pick a character trait to practice this week — “Charitable”, “Patient”, “Disciplined” — then add tasks that live it out.')));
   const past = Object.values(state.items).filter(x => x.kind === 'trait' && x.status !== 'active')
     .sort((a, b) => (b.period || '').localeCompare(a.period || ''));
-  if (past.length) wrap.append(sec('Past weeks', null, list(past.slice(0, 30).map(tr => {
+  if (past.length) wrap.append(sec('Past traits', null, list(past.slice(0, 30).map(tr => {
     const s = C.traitSummary(state, tr.id);
     return h('li', { class: 'row' },
       h('div', { class: 'body' }, h('div', { class: 't' }, tr.title), h('div', { class: 'm' }, D.periodLabel('week', tr.period), s.counted ? ` · ${s.pct}% of tasks` : '')),
@@ -872,58 +941,57 @@ function traitCard(tr) {
     h('div', { class: 'adds' }, h('button', { class: 'chip', type: 'button', onclick: () => openForm({ kind: 'task', level: 'day', parentId: tr.id }) }, '+ Task')));
 }
 
-// ----- Tasks -----
+// ----- Lists (tasks + gets) -----
 function segmented(options, value, onPick) {
   return h('div', { class: 'seg', role: 'group' }, options.map(([v, label]) =>
     h('button', { type: 'button', 'aria-pressed': v === value ? 'true' : 'false', onclick: () => onPick(v) }, label)));
 }
 
-function viewTasks() {
+function viewLists() {
   const t = today();
   const wrap = h('div');
   wrap.append(promptBanner() || '');
-  wrap.append(segmented([['day', 'Daily'], ['week', 'Weekly'], ['quarter', 'Quarterly']], ui.tasksTab, v => { ui.tasksTab = v; setSetting('ui', ui); render(); }));
-  const lvl = ui.tasksTab;
-  const add = linkBtn('Add', () => openForm({ kind: 'task', level: lvl }));
-  if (lvl === 'day') {
-    const items = C.tasksForDay(state, t).filter(x => x.level === 'day').sort(sortTasks);
-    wrap.append(sec('Today', add, list(items.map(it => taskRow(it, t))) || empty('No tasks today.')));
-    const rules = Object.values(state.items).filter(x => x.kind === 'task' && x.level === 'day' && x.recur && x.status === 'active')
+  wrap.append(segmented([['tasks', 'Tasks'], ['gets', 'Gets']], ui.listTab, v => { ui.listTab = v; setSetting('ui', ui); render(); }));
+  const done = [];
+  if (ui.listTab === 'gets') {
+    const sorted = items => items.sort((a, b) => (a.waitUntil || '').localeCompare(b.waitUntil || '') || a.createdAt.localeCompare(b.createdAt));
+    const todayG = C.listFor(state, 'get', 'today', t), weekG = C.listFor(state, 'get', 'week', D.weekKey(t));
+    done.push(...todayG.filter(g => g.status === 'done' && g.doneDay === t), ...weekG.filter(g => g.status === 'done' && g.doneDay === t));
+    wrap.append(sec('Get today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })),
+      list(sorted(todayG.filter(g => g.status === 'active')).map(getRow)) || empty('Nothing to get today.')));
+    wrap.append(sec('Get this week', linkBtn('Add', () => openForm({ kind: 'get', level: 'week' })),
+      list(sorted(weekG.filter(g => g.status === 'active')).map(getRow)) || empty('Nothing on this week’s list. Add things to grab on your next store run.')));
+    wrap.append(sec('Waiting', linkBtn('Add', () => openForm({ kind: 'get', level: 'waiting' })),
+      list(sorted(C.listFor(state, 'get', 'waiting', null)).map(getRow)) || empty('Thinking about buying something? Put it on a timer — you’ll be asked if you still want it.')));
+  } else {
+    const split = (items, day) => { const o = []; for (const it of items) (C.isDoneOn(state, it, day) ? done : o).push(it); return o; };
+    const byCreated = (a, b) => a.createdAt.localeCompare(b.createdAt);
+    const dayT = split(C.tasksForDay(state, t).filter(x => x.level === 'day'), t).sort(byCreated);
+    wrap.append(sec('Today', linkBtn('Add', () => openForm({ kind: 'task', level: 'day' })), list(dayT.map(it => taskRow(it, t))) || empty('Nothing left for today.')));
+    const wk = split(C.listFor(state, 'task', 'week', D.weekKey(t)), t).sort(byCreated);
+    wrap.append(sec('This week', linkBtn('Add', () => openForm({ kind: 'task', level: 'week' })), list(wk.map(it => taskRow(it, t, { planTag: true }))) || empty('No weekly tasks.')));
+    const q = split(C.listFor(state, 'task', 'quarter', D.quarterKey(t)), t).sort(byCreated);
+    wrap.append(sec('This quarter', linkBtn('Add', () => openForm({ kind: 'task', level: 'quarter' })), list(q.map(it => taskRow(it, t, { planTag: true }))) || empty('No quarterly tasks — e.g. “Pay property tax”.')));
+    const rules = Object.values(state.items).filter(x => x.kind === 'task' && x.recur && x.status === 'active')
       .sort((a, b) => a.title.localeCompare(b.title));
     if (rules.length) wrap.append(sec('Repeating', null, list(rules.map(it => h('li', { class: 'row' },
       h('div', { class: 'body' }, h('div', { class: 't' }, it.title),
-        h('div', { class: 'm' }, h('span', null, '↻ ', repeatLabel(it)), it.recurEnd && it.recurEnd.type === 'date' ? h('span', null, 'until ' + D.dayLabel(it.recurEnd.date, false)) : null,
+        h('div', { class: 'm' }, h('span', null, '↻ ', repeatLabel(it)), taskTime(it) ? h('span', null, D.hhmmLabel(taskTime(it))) : null,
+          it.recurEnd && it.recurEnd.type === 'date' ? h('span', null, 'until ' + D.dayLabel(it.recurEnd.date, false)) : null,
           it.recurEnd && it.recurEnd.type === 'parent' ? h('span', null, 'ends with parent') : null, chainTag(it))),
       h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it) }, '⋯'))))));
     const tomorrow = D.addDays(t, 1);
     const planned = Object.values(state.items).filter(x => x.kind === 'task' && x.level === 'day' && !x.recur && x.period > t && x.status === 'active')
       .sort((a, b) => a.period.localeCompare(b.period) || (taskTime(a) || '').localeCompare(taskTime(b) || ''));
-    if (planned.length) wrap.append(sec('Coming up', null, list(planned.map(it => h('li', { class: 'row' },
+    if (planned.length) wrap.append(sec('Coming up', null, list(planned.map(it => h('li', { class: 'row tap', onclick: e => { if (!e.target.closest('button')) schedOpen('day', it.period); } },
       h('span', { class: 'time' }, it.period === tomorrow ? 'Tmrw' : D.dayLabel(it.period, false)),
       h('div', { class: 'body' }, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, taskTime(it) ? D.hhmmLabel(taskTime(it)) : null, it.src ? h('span', { class: 'tag cal' }, 'Calendar') : null, chainTag(it))),
       h('button', { class: 'more', type: 'button', 'aria-label': 'Options for ' + it.title, onclick: () => openActions(it) }, '⋯'))))));
-  } else {
-    const pk = D.periodKey(lvl, t);
-    const items = C.listFor(state, 'task', lvl, pk).sort(sortTasks);
-    wrap.append(sec(lvl === 'week' ? 'This week' : 'This quarter', add, list(items.map(it => taskRow(it, t))) || empty(lvl === 'week' ? 'No weekly tasks.' : 'No quarterly tasks — e.g. “Pay property tax”.')));
   }
-  return wrap;
-}
-
-// ----- Gets -----
-function viewGets() {
-  const t = today();
-  const wrap = h('div');
-  wrap.append(promptBanner() || '');
-  wrap.append(segmented([['today', 'Today'], ['week', 'This week'], ['waiting', 'Waiting']], ui.getsTab, v => { ui.getsTab = v; setSetting('ui', ui); render(); }));
-  const lvl = ui.getsTab;
-  const pk = lvl === 'today' ? t : lvl === 'week' ? D.weekKey(t) : null;
-  let items = C.listFor(state, 'get', lvl, pk);
-  if (lvl === 'today') items = items.filter(g => g.status === 'active' || g.doneDay === t);
-  items.sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.waitUntil || '').localeCompare(b.waitUntil || '') || a.createdAt.localeCompare(b.createdAt));
-  const add = linkBtn('Add', () => openForm({ kind: 'get', level: lvl }));
-  const hint = { today: 'Nothing to get today.', week: 'Nothing on this week’s list. Add things to grab on your next store run.', waiting: 'Thinking about buying something? Put it on a timer — you’ll be asked if you still want it.' }[lvl];
-  wrap.append(sec({ today: 'Get today', week: 'Get this week', waiting: 'Waiting' }[lvl], add, list(items.map(getRow)) || empty(hint)));
+  if (done.length) wrap.append(h('section', { class: 'sec done-sec' },
+    h('button', { class: 'link done-toggle', type: 'button', 'aria-expanded': showDone ? 'true' : 'false', onclick: () => { showDone = !showDone; render(); } },
+      showDone ? `Hide completed (${done.length})` : `Completed (${done.length}) — show`),
+    showDone ? list(done.map(it => it.kind === 'get' ? getRow(it) : taskRow(it, t))) : null));
   return wrap;
 }
 
@@ -995,7 +1063,7 @@ function viewSettings() {
     onchange: e => { if (e.target.value) act(() => { state.meta.checkinTime = e.target.value; }); } });
   wrap.append(sec('Daily check-in', null, h('div', { class: 'card' },
     h('div', { class: 'field', style: 'margin:0' }, h('label', { for: 'checkinTime' }, 'Ask for goal progress from'), ciIn,
-      h('p', { class: 'hint' }, 'From this time, Schedule asks where you are on each goal. If you miss a day, it asks about yesterday the next time you open the app.')))));
+      h('p', { class: 'hint' }, 'From this time, Plan asks where you are on each goal. If you miss a day, it asks about yesterday the next time you open the app.')))));
   wrap.append(remindersSection());
   wrap.append(sec('Your data', null, h('div', { class: 'card' },
     h('p', { style: 'margin-top:0' }, 'Everything is stored on this phone and backed up to a hidden tab in your sheet each sync.'),
@@ -1006,7 +1074,7 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v5'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v6'));
   return wrap;
 }
 
@@ -1124,6 +1192,7 @@ function openActions(it, ctx = {}) {
     return;
   }
   if (it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openForm({ edit: it }); } }, 'Edit'));
+  if (it.kind === 'task' && it.sched && it.sched.time && it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.clearTime(state, it.id)); toast('Moved to Anytime'); } }, 'Remove time (move to Anytime)'));
   if (done && (it.recur ? true : it.doneDay === t)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.uncheck(state, it.id, now())); } }, 'Undo check-off'));
   // planning weekly/quarterly items onto a day
   if (C.isPlannable(it) && it.status === 'active' && !done) {
@@ -1388,8 +1457,7 @@ function placeholderFor(kind) {
 function defaultKindForRoute() {
   const r = route().name;
   if (r === 'goals' || r === 'goal') return 'goal';
-  if (r === 'traits') return 'trait';
-  if (r === 'gets') return 'get';
+  if (r === 'lists' && ui.listTab === 'gets') return 'get';
   return 'task';
 }
 
@@ -1515,77 +1583,194 @@ setInterval(() => { if (state) tick(); }, 30000);
 $('#fab').addEventListener('click', () => {
   const r = route();
   if (r.name === 'goal') { openForm({ kind: 'sub', level: 'quarter', parentId: r.id }); return; }
-  if (r.name === 'tasks') { openForm({ kind: 'task', level: ui.tasksTab }); return; }
-  if (r.name === 'gets') { openForm({ kind: 'get', level: ui.getsTab }); return; }
-  if (r.name === 'today') {
-    if (ui.schedLevel === 'day') openPlanner(anchor());
-    else openForm({ kind: 'task', level: ui.schedLevel, day: schedPk() === curPk() ? today() : D.periodStart(ui.schedLevel, schedPk()) });
-    return;
-  }
+  if (r.name === 'lists') { openForm(ui.listTab === 'gets' ? { kind: 'get', level: 'today' } : { kind: 'task', level: 'day' }); return; }
+  if (r.name === 'plan') { openForm({ kind: 'task', level: 'day', day: drawerDay() }); return; }
   openForm({});
 });
-// Hold a row in a day's task list, then drag to reorder (priority for that day).
+// ----- hold-and-drag on Plan: reorder Anytime, drop on the timeline (time) or on a day -----
 let drag = null;
+let dragJustEnded = -1e9;
+const DRAG_HOLD_MS = 380;
+
 document.addEventListener('touchstart', e => {
-  const li = e.target.closest('ul.reorder > li.row[data-id]');
-  if (!li || e.touches.length !== 1 || e.target.closest('button, a, input')) return;
+  const li = e.target.closest('[data-drag][data-id]');
+  if (!li || e.touches.length !== 1 || e.target.closest('button, a, input, select')) return;
   const p = e.touches[0];
-  drag = { li, ul: li.parentElement, y0: p.clientY, x0: p.clientX, active: false };
-  drag.timer = setTimeout(() => {
-    if (!drag) return;
-    drag.active = true;
-    drag.li.classList.add('dragging');
-    drag.ul.classList.add('dragging-list');
-    if (navigator.vibrate) navigator.vibrate(8);
-  }, 380);
+  drag = { li, src: li.dataset.drag, id: li.dataset.id, x0: p.clientX, y0: p.clientY, x: p.clientX, y: p.clientY, active: false };
+  drag.timer = setTimeout(startDrag, DRAG_HOLD_MS);
 }, { passive: true });
+
+function startDrag() {
+  if (!drag) return;
+  const r = drag.li.getBoundingClientRect();
+  drag.active = true;
+  drag.dx = drag.x0 - r.left; drag.dy = drag.y0 - r.top;
+  const g = drag.li.cloneNode(true);
+  g.classList.add('drag-ghost');
+  g.removeAttribute('data-drag');
+  g.style.width = r.width + 'px';
+  document.body.append(g);
+  drag.ghost = g;
+  drag.li.classList.add('drag-src');
+  document.body.classList.add('dragging-now');
+  if (drag.src === 'backlog') $('#drawer').classList.add('peek');
+  if (navigator.vibrate) navigator.vibrate(8);
+  moveGhost();
+  drag.scroller = setInterval(autoScroll, 16);
+}
+
+function moveGhost() {
+  const { ghost, x, y } = drag;
+  ghost.style.transform = `translate(${x - drag.dx}px, ${y - drag.dy}px)`;
+  findTarget();
+}
+
+function autoScroll() {
+  if (!drag || !drag.active) return;
+  const edge = 90, bottom = innerHeight - 150;
+  let v = 0;
+  if (drag.y < edge) v = -Math.ceil((edge - drag.y) / 6);
+  else if (drag.y > bottom) v = Math.ceil((drag.y - bottom) / 6);
+  if (v) { window.scrollBy(0, v); findTarget(); }
+}
+
+function clearMarks() {
+  document.querySelectorAll('.drop-on').forEach(x => x.classList.remove('drop-on'));
+  document.querySelectorAll('.drop-ph, .drop-time').forEach(x => x.remove());
+}
+
+function findTarget() {
+  clearMarks();
+  drag.target = null;
+  const el = document.elementFromPoint(drag.x, drag.y);
+  if (!el) return;
+  const t = today();
+  const ul = el.closest('ul.anytime[data-day]');
+  if (ul && ul.dataset.day >= t) {
+    const kids = [...ul.children].filter(c => c.dataset.id && c !== drag.li);
+    let idx = kids.length;
+    for (let i = 0; i < kids.length; i++) { const r = kids[i].getBoundingClientRect(); if (drag.y < r.top + r.height / 2) { idx = i; break; } }
+    const ph = h('li', { class: 'drop-ph', 'aria-hidden': 'true' });
+    if (kids[idx]) ul.insertBefore(ph, kids[idx]); else ul.append(ph);
+    drag.target = { kind: 'list', day: ul.dataset.day, ids: kids.map(k => k.dataset.id), idx };
+    return;
+  }
+  const area = el.closest('.tl') && el.closest('.tl').querySelector('.tl-area');
+  if (area && area.dataset.tlDay >= t) {
+    const r = area.getBoundingClientRect();
+    const from = +area.dataset.from, to = +area.dataset.to;
+    let m = from * 60 + Math.floor(((drag.y - r.top) / HOUR_PX * 60) / 15) * 15;
+    m = Math.max(from * 60, Math.min(to * 60 - 15, m));
+    if (area.dataset.tlDay === t) { const n = now(); const nm = n.getHours() * 60 + n.getMinutes(); if (m < nm) m = Math.min(to * 60 - 15, Math.ceil(nm / 15) * 15); }
+    area.append(h('div', { class: 'drop-time', style: `top:${(m - from * 60) / 60 * HOUR_PX}px` }, h('span', null, D.hhmmLabel(fromMin(m)))));
+    drag.target = { kind: 'time', day: area.dataset.tlDay, time: fromMin(m) };
+    return;
+  }
+  const dayEl = el.closest('[data-drop-day]');
+  if (dayEl) {
+    dayEl.classList.add('drop-on');
+    drag.target = { kind: 'day', day: dayEl.dataset.dropDay };
+  }
+}
+
 document.addEventListener('touchmove', e => {
   if (!drag) return;
   const p = e.touches[0];
+  drag.x = p.clientX; drag.y = p.clientY;
   if (!drag.active) {
     if (Math.abs(p.clientY - drag.y0) > 8 || Math.abs(p.clientX - drag.x0) > 8) { clearTimeout(drag.timer); drag = null; }
     return;
   }
   e.preventDefault();
-  const { li, ul } = drag;
-  const prev = li.previousElementSibling, next = li.nextElementSibling;
-  if (next && p.clientY > next.getBoundingClientRect().top + next.offsetHeight / 2) { ul.insertBefore(next, li); drag.y0 += next.offsetHeight; }
-  else if (prev && p.clientY < prev.getBoundingClientRect().top + prev.offsetHeight / 2) { ul.insertBefore(li, prev); drag.y0 -= prev.offsetHeight; }
-  li.style.transform = `translateY(${p.clientY - drag.y0}px)`;
+  moveGhost();
 }, { passive: false });
-function endDrag() {
+
+function endDrag(cancel) {
   if (!drag) return;
   clearTimeout(drag.timer);
   const d = drag; drag = null;
   if (!d.active) return;
-  d.li.classList.remove('dragging'); d.ul.classList.remove('dragging-list'); d.li.style.transform = '';
-  const ids = [...d.ul.children].map(x => x.dataset.id).filter(Boolean);
-  C.setDayOrder(state, d.ul.dataset.day, ids);
-  save(); render();
+  clearInterval(d.scroller);
+  d.ghost.remove();
+  d.li.classList.remove('drag-src');
+  document.body.classList.remove('dragging-now');
+  $('#drawer').classList.remove('peek');
+  const target = cancel ? null : d.target;
+  clearMarks();
   dragJustEnded = performance.now();
+  if (target) dropOn(d, target);
 }
-let dragJustEnded = -1e9;
-document.addEventListener('touchend', endDrag, { passive: true });
-document.addEventListener('touchcancel', endDrag, { passive: true });
-document.addEventListener('click', e => { if (performance.now() - dragJustEnded < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
 
-// Swipe left/right on Schedule to move between days / weeks / quarters.
+function dropOn(d, target) {
+  const it = state.items[d.id];
+  if (!it) return;
+  try {
+    if (target.kind === 'list') {
+      const ids = target.ids.slice();
+      ids.splice(target.idx, 0, it.id);
+      if (d.src === 'backlog' || !isOnDay(it, target.day)) {
+        moveToDay(it, target.day, d.src);
+        if (taskTime(it)) C.clearTime(state, it.id);
+      }
+      C.setDayOrder(state, target.day, ids);
+      commit();
+      return;
+    }
+    if (target.kind === 'time') {
+      if (it.kind === 'sub') {
+        C.planItem(state, it.id, target.day, now());
+        commit(); toast('Sub-goals don’t take a time · planned for ' + dayWord(target.day));
+        return;
+      }
+      if (it.kind === 'task' && it.level === 'day' && !it.recur && it.period !== target.day) C.reschedule(state, it.id, { level: 'day', day: target.day }, now());
+      try { C.setTime(state, it.id, target.day, target.time, now()); }
+      catch (e) {
+        if (d.src === 'backlog' && C.isPlannable(it)) { C.planItem(state, it.id, target.day, now()); commit(); toast(e.message + ' · planned for ' + dayWord(target.day), 3600); return; }
+        throw e;
+      }
+      commit();
+      toast(`${it.title} · ${D.hhmmLabel(target.time)}${target.day === today() ? '' : ' ' + D.dayLabel(target.day)}${it.recur ? ' every time it repeats' : ''}`);
+      return;
+    }
+    if (target.kind === 'day') {
+      if (isOnDay(it, target.day) && d.src !== 'backlog') return;
+      moveToDay(it, target.day, d.src);
+      commit();
+      toast(`${d.src === 'backlog' ? 'Planned for' : 'Moved to'} ${dayWord(target.day)}`);
+    }
+  } catch (e) { commit(); toast(e.message); }
+}
+const isOnDay = (it, day) => (it.kind === 'task' && it.level === 'day' && !it.recur && it.period === day) || isPlannedOn(it, day) || (it.kind === 'task' && it.recur && C.isDueOn(it, day));
+function moveToDay(it, day, src) {
+  if (C.isPlannable(it)) { C.planItem(state, it.id, day, now()); return; }
+  C.reschedule(state, it.id, { level: 'day', day }, now());
+}
+
+document.addEventListener('touchend', () => endDrag(false), { passive: true });
+document.addEventListener('touchcancel', () => endDrag(true), { passive: true });
+document.addEventListener('click', e => { if (performance.now() - dragJustEnded < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener('contextmenu', e => { if (e.target.closest('[data-drag]')) e.preventDefault(); });
+
+// Swipe on Plan: on the week strip / month grid → change week or month; elsewhere → next/previous day, week or month.
 let swipe = null;
 $('#view').addEventListener('touchstart', e => {
-  if (route().name !== 'today' || e.touches.length !== 1 || !$('#sheet').hidden) { swipe = null; return; }
+  if (route().name !== 'plan' || e.touches.length !== 1 || !$('#sheet').hidden) { swipe = null; return; }
   const p = e.touches[0];
-  swipe = { x: p.clientX, y: p.clientY, at: performance.now() };
+  swipe = { x: p.clientX, y: p.clientY, at: performance.now(), strip: !!e.target.closest('[data-strip]') };
 }, { passive: true });
 $('#view').addEventListener('touchend', e => {
   if (!swipe) return;
   const p = e.changedTouches[0];
   const dx = p.clientX - swipe.x, dy = p.clientY - swipe.y, dt = performance.now() - swipe.at;
-  swipe = null;
+  const s = swipe; swipe = null;
   if (performance.now() - dragJustEnded < 400) return;
-  if (dt < 700 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.8) schedGo(dx < 0 ? 1 : -1);
+  if (!(dt < 700 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.8)) return;
+  const n = dx < 0 ? 1 : -1;
+  if (s.strip && ui.schedLevel !== 'month') weekGo(n); else schedGo(n);
 }, { passive: true });
+
 $('#settingsBtn').addEventListener('click', () => { location.hash = '#settings'; });
-$('#syncBtn').addEventListener('click', () => { if (conn) { toast(sync.msg || 'Syncing'); runSync(); } else location.hash = '#settings'; });
+$('#syncBtn').addEventListener('click', () => { if (conn) { toast(sync.status === 'err' ? sync.msg : 'Syncing…'); runSync(); } else location.hash = '#settings'; });
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => { });

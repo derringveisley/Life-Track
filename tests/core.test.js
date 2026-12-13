@@ -545,3 +545,45 @@ test('repeat on days of the month (29–31 skip short months); days of week e.g.
   C.closeThrough(s, at('2026-01-16'));
   assert.equal(Object.values(s.records).filter(r => r.itemId === rent.id && r.status === 'missed').length, 1);
 });
+
+test('setTime: drag onto the timeline gives a time; repeating daily tasks get it every day', () => {
+  const s = fresh();
+  const now = at('2026-01-05', 8);
+  const bank = mk(s, { kind: 'task', level: 'day', title: 'Call the bank' });
+  C.setTime(s, bank.id, '2026-01-05', '14:30', now);
+  assert.deepEqual(s.items[bank.id].sched, { date: '2026-01-05', time: '14:30', dur: 30 });
+  assert.ok(s.calOps.some(o => o.itemId === bank.id && o.op === 'upsert'));
+  assert.equal(C.nagItems(s, '2026-01-05').length, 0); // timed: no 3-hourly nag
+  C.clearTime(s, bank.id);
+  assert.equal(s.items[bank.id].sched, null);
+  // repeating: starts on the first due day
+  const sat = mk(s, { kind: 'task', level: 'day', title: 'Laundry', recur: { type: 'weekdays', days: [6] } });
+  C.setTime(s, sat.id, '2026-01-10', '10:00', now);
+  assert.equal(s.items[sat.id].sched.date, '2026-01-10');
+  assert.ok(C.isDueOn(s.items[sat.id], '2026-01-17'));
+  const every3 = mk(s, { kind: 'task', level: 'day', title: 'Water plants', recur: { type: 'everyN', n: 3 } });
+  C.setTime(s, every3.id, '2026-01-05', '07:00', now);
+  assert.equal(s.items[every3.id].recur.anchor, '2026-01-05');
+  // weekly one-off planned onto a day: time replaces the plan
+  const oil = mk(s, { kind: 'task', level: 'week', title: 'Oil change' });
+  C.planItem(s, oil.id, '2026-01-07', now);
+  C.setTime(s, oil.id, '2026-01-07', '09:00', now);
+  assert.ok(!s.items[oil.id].plan);
+  assert.deepEqual(C.tasksForDay(s, '2026-01-07').map(t => t.id), [oil.id]);
+  // refused
+  const ws = mk(s, { kind: 'sub', level: 'week', title: 'Run 3x', parentId: mk(s, { kind: 'goal', level: 'year', title: 'G' }).id });
+  assert.throws(() => C.setTime(s, ws.id, '2026-01-05', '09:00', now), /Sub-goals/);
+  assert.throws(() => C.setTime(s, bank.id, '2026-01-04', '09:00', now), /today or a later/);
+  assert.throws(() => C.setTime(s, bank.id, '2026-01-06', '09:00', now), /Move it/);
+  const wk = mk(s, { kind: 'task', level: 'week', title: 'Weekly', recur: { type: 'weekly' } });
+  assert.throws(() => C.setTime(s, wk.id, '2026-01-05', '09:00', now), /edit them/);
+});
+
+test('month periods', async () => {
+  const D = await import('../js/dates.js');
+  assert.equal(D.periodKey('month', '2026-02-14'), '2026-02');
+  assert.equal(D.periodStart('month', '2026-02'), '2026-02-01');
+  assert.equal(D.periodEnd('month', '2026-02'), '2026-02-28');
+  assert.equal(D.nextPeriod('month', '2026-12'), '2027-01');
+  assert.equal(D.periodLabel('month', '2026-12'), 'December 2026');
+});

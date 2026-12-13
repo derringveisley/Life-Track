@@ -22,13 +22,13 @@ await page.route('https://script.google.com/**', async route => {
 });
 const T = s => new Date(s);
 await page.clock.setFixedTime(T('2026-01-05T08:00:00-06:00')); // Monday
-await page.goto('http://localhost:8765/index.html#today');
+await page.goto('http://localhost:8765/index.html#plan');
 await page.waitForSelector('#view .sec');
 
 const shot = async (name, full = false) => { await page.waitForTimeout(350); return page.screenshot({ path: `${OUT}/${name}.png`, fullPage: full }); };
 const fab = () => page.click('#fab');
 const sheetBtn0 = name => page.locator('#sheetBody').getByRole('button', { name, exact: true });
-const fabToday = async () => { await fab(); await sheetBtn0('New task or get').click(); };
+const fabToday = fab;
 const sheetBtn = name => page.locator('#sheetBody').getByRole('button', { name, exact: true });
 const fill = (sel, v) => page.locator('#sheetBody ' + sel).fill(v);
 const add = () => sheetBtn('Add').click();
@@ -39,9 +39,9 @@ await shot('01-empty-today');
 // connect
 await page.goto('http://localhost:8765/index.html#settings');
 await page.fill('#scriptUrl', 'https://script.google.com/macros/s/FAKE/exec');
-await page.getByRole('button', { name: 'Connect' }).click();
+await page.getByRole('button', { name: 'Connect', exact: true }).click();
 await toastWait('Connected');
-await page.waitForFunction(() => document.querySelector('#syncBtn').textContent === 'Synced', null, { timeout: 10000 });
+await page.waitForFunction(() => document.querySelector('#syncBtn').classList.contains('ok'), null, { timeout: 10000 });
 
 // goal
 await page.goto('http://localhost:8765/index.html#goals');
@@ -77,7 +77,7 @@ await shot('02-goal');
 
 // trait + linked task
 await page.goto('http://localhost:8765/index.html#traits');
-await fab();
+await page.getByRole('button', { name: 'Add trait' }).click();
 await fill('#fTitle', 'Charitable');
 await add();
 await page.locator('.card.trait').getByRole('button', { name: '+ Task' }).click();
@@ -85,7 +85,7 @@ await fill('#fTitle', "Take out grandma's trash");
 await add();
 
 // scheduled one-off + standalone task + gets
-await page.goto('http://localhost:8765/index.html#today');
+await page.goto('http://localhost:8765/index.html#plan');
 await fabToday();
 await fill('#fTitle', 'Dentist');
 await page.locator('#sheetBody label.switch', { hasText: 'Schedule on calendar' }).locator('input').check();
@@ -116,7 +116,7 @@ await shot('03-today-monday');
 
 // sync and check the sheet
 await page.click('#syncBtn');
-await page.waitForFunction(() => document.querySelector('#syncBtn').textContent === 'Synced');
+await page.waitForFunction(() => document.querySelector('#syncBtn').classList.contains('ok'));
 await page.waitForTimeout(300);
 const names = gas.ss.getSheets().map(s => s.name);
 assert.deepEqual(names, ['Lose 20 lb', 'Traits', 'Tasks', 'Gets', '_backup']);
@@ -131,7 +131,7 @@ assert.deepEqual(Object.values(goalsCal.events).map(e => e.title), ['Dentist']);
 // evening check-in: no card in the morning, card after 8 PM
 assert.equal(await page.locator('.checkin').count(), 0);
 await page.clock.setFixedTime(T('2026-01-05T20:30:00-06:00'));
-await page.goto('http://localhost:8765/index.html#today');
+await page.goto('http://localhost:8765/index.html#plan');
 await page.waitForSelector('.checkin');
 await page.locator('.checkin input').fill('198');
 await shot('03b-checkin');
@@ -139,11 +139,11 @@ await page.locator('.checkin').getByRole('button', { name: 'Save' }).click();
 await toastWait('Progress saved');
 assert.equal(await page.locator('.checkin').count(), 0);
 await page.click('#syncBtn');
-await page.waitForFunction(() => document.querySelector('#syncBtn').textContent === 'Synced');
+await page.waitForFunction(() => document.querySelector('#syncBtn').classList.contains('ok'));
 await page.waitForTimeout(300);
 assert.equal(gas.ss.getSheetByName('Lose 20 lb').grid[3][1], '198 lb · 10%');
 // tab order
-assert.deepEqual(await page.locator('.tabs a').allTextContents(), ['◆Goals', '●Schedule', '✓Tasks', '■Gets', '✦Traits']);
+assert.deepEqual(await page.locator('.tabs a').allTextContents(), ['Goals', 'Plan', 'Lists']);
 
 // next day (Tuesday): review for Dentist + Call the bank (Milk was got)
 await page.clock.setFixedTime(T('2026-01-06T07:30:00-06:00'));
@@ -169,7 +169,7 @@ while (await page.locator('#sheetBody .rv').count()) {
   await page.locator('#sheetBody .rv').first().getByRole('button', { name: 'Drop' }).click();
 }
 await page.click('#syncBtn');
-await page.waitForFunction(() => document.querySelector('#syncBtn').textContent === 'Synced');
+await page.waitForFunction(() => document.querySelector('#syncBtn').classList.contains('ok'));
 await page.waitForTimeout(300);
 const traits = gas.ss.getSheetByName('Traits').grid;
 assert.equal(traits[1][2], 'Charitable');
@@ -192,112 +192,129 @@ assert.equal(pct, '10%');
 
 // gets waiting countdown
 await page.goto('http://localhost:8765/index.html#gets');
-await page.getByRole('button', { name: 'Waiting' }).click();
-await page.waitForSelector('text=3D printer');
+await page.waitForSelector('.sec:has-text("Waiting") >> text=3D printer');
 await shot('07-gets-waiting');
 
-// ----- Schedule: plan, move, look ahead and back (it's Sunday Jan 11) -----
-await page.goto('http://localhost:8765/index.html#today');
-assert.equal(await page.locator('#title').textContent(), 'Today');
-// weekly task from the Week view
-await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
+// ----- Plan: backlog, week strip, timeline, drag, month (it's Sunday Jan 11) -----
+await page.goto('http://localhost:8765/index.html#plan');
+assert.equal(await page.locator('#title').textContent(), 'January 2026');
+assert.equal(await page.locator('.ws-day[aria-pressed="true"] .ws-num').textContent(), '11');
+// a weekly task goes to the Backlog
 await fab();
+await sheetBtn('Weekly').click();
 await fill('#fTitle', 'Call grandma');
 await add();
-await page.waitForSelector('text=This week, any day');
-assert.ok(await page.locator('.sec', { hasText: 'This week, any day' }).getByText('Call grandma').count());
-// Day view → forward to Tuesday with the arrow, then plan Call grandma there
-await page.locator('#view .seg').getByRole('button', { name: 'Day', exact: true }).click();
-await page.getByRole('button', { name: 'Next' }).click();
-assert.equal(await page.locator('#title').textContent(), 'Tomorrow');
-// swipe left → Tuesday
+await page.locator('.drawer-h').click();
+await page.waitForSelector('#drawer .row:has-text("Call grandma")');
+assert.ok(await page.locator('#drawer').getByText('Run every day').count(), 'weekly sub-goal in backlog');
+await shot('09a-backlog');
+await page.locator('.drawer-h').click();
+// week strip: tap Monday, then swipe left → Tuesday
+await page.locator('.ws-day').nth(1).click();
+assert.match(await page.locator('.ws-foot .muted').textContent(), /Tomorrow · Mon Jan 12/);
 await page.evaluate(() => {
-  const v = document.querySelector('#view');
-  const t = (x) => new Touch({ identifier: 1, target: v, clientX: x, clientY: 300 });
+  const v = document.querySelector('#view .tl') || document.querySelector('#view');
+  const t = (x) => new Touch({ identifier: 1, target: v, clientX: x, clientY: 600 });
   v.dispatchEvent(new TouchEvent('touchstart', { touches: [t(300)], changedTouches: [t(300)], bubbles: true }));
   v.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [t(150)], bubbles: true }));
 });
-assert.equal(await page.locator('#title').textContent(), 'Tue Jan 13');
-await page.waitForSelector('text=15-min run'); // repeating daily shows ahead
-await fab();
-assert.ok(await page.locator('#sheetBody').getByText('Run every day').count(), 'weekly sub-goal offered');
-await page.locator('#sheetBody .row', { hasText: 'Call grandma' }).click();
+assert.equal(await page.locator('.ws-foot .muted').textContent(), 'Tue Jan 13');
+await page.waitForSelector('#view ul.anytime >> text=15-min run'); // repeating daily shows ahead
+// plan Call grandma for Tuesday from the backlog
+await page.locator('.drawer-h').click();
+await page.getByRole('button', { name: 'Plan Call grandma for Tue Jan 13' }).click();
 await toastWait('Planned for Tue Jan 13');
-await page.waitForSelector('#view .row.peek:has-text("Call grandma")');
-await shot('09-schedule-tuesday');
+await page.locator('.drawer-h').click();
+await page.waitForSelector('#view ul.anytime .row.peek:has-text("Call grandma")');
+await shot('09-plan-tuesday');
 // new task for that future day
 await fab();
-await sheetBtn0('New task for this day').click();
 await fill('#fTitle', 'Pick up suit');
 await add();
-await page.waitForSelector('#view .row.peek:has-text("Pick up suit")');
-// back to today; move a task to "this week"
-await page.getByRole('button', { name: 'Back to today' }).click();
-await fabToday();
-await fill('#fTitle', 'Mail letter');
-await add();
-await fabToday();
-await fill('#fTitle', 'Water plants');
-await add();
-await fabToday();
-await fill('#fTitle', 'Pay rent');
-await add();
-// drag "Pay rent" (last) to the top of today's tasks: hold, then move up
-const order = async () => page.locator('#view ul.reorder > li .t').allTextContents();
+await page.waitForSelector('#view ul.anytime .row.peek:has-text("Pick up suit")');
+// back to today
+await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click();
+assert.match(await page.locator('.ws-foot .muted').textContent(), /^Today/);
+for (const t of ['Mail letter', 'Water plants', 'Pay rent']) { await fab(); await fill('#fTitle', t); await add(); }
+// hold-and-drag helper (synthetic touches)
+const dragTo = (srcText, targetSel, dy) => page.evaluate(async ({ srcText, targetSel, dy }) => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const li = [...document.querySelectorAll('[data-drag][data-id]')].find(x => x.querySelector('.t').textContent === srcText);
+  li.scrollIntoView({ block: 'center' }); await sleep(30);
+  const r = li.querySelector('.t').getBoundingClientRect();
+  const mk = (x, y) => new Touch({ identifier: 7, target: li.querySelector('.t'), clientX: x, clientY: y });
+  let x = r.left + 20, y = r.top + 8;
+  li.querySelector('.t').dispatchEvent(new TouchEvent('touchstart', { touches: [mk(x, y)], changedTouches: [mk(x, y)], bubbles: true }));
+  await sleep(450);
+  const el = document.querySelector(targetSel);
+  if (dy !== null) window.scrollTo(0, el.getBoundingClientRect().top + scrollY + dy - 300);
+  await sleep(30);
+  const tr = el.getBoundingClientRect(), gx = tr.left + Math.min(120, tr.width / 2), gy = tr.top + (dy ?? 4);
+  for (let i = 1; i <= 12; i++) { document.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(x + (gx - x) * i / 12, y + (gy - y) * i / 12)], changedTouches: [mk(gx, gy)], bubbles: true, cancelable: true })); await sleep(10); }
+  document.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(gx, gy)], bubbles: true }));
+}, { srcText, targetSel, dy });
+// drag "Pay rent" (last) to the top of Anytime
+const order = async () => page.locator('#view ul.anytime > li .t').allTextContents();
 const before = await order();
 assert.equal(before[before.length - 1], 'Pay rent');
-await page.evaluate(async () => {
-  const ul = document.querySelector('#view ul.reorder');
-  const li = [...ul.children].find(x => x.textContent.includes('Pay rent'));
-  const r = li.getBoundingClientRect(), top = ul.getBoundingClientRect().top;
-  const mk = y => new Touch({ identifier: 7, target: li.querySelector('.t'), clientX: r.left + 120, clientY: y });
-  li.querySelector('.t').dispatchEvent(new TouchEvent('touchstart', { touches: [mk(r.top + 20)], changedTouches: [mk(r.top + 20)], bubbles: true }));
-  await new Promise(res => setTimeout(res, 450));
-  for (let y = r.top + 20; y > top - 10; y -= 12) document.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(y)], changedTouches: [mk(y)], bubbles: true, cancelable: true }));
-  document.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(top)], bubbles: true }));
-});
+await dragTo('Pay rent', '#view ul.anytime', null);
 await page.waitForTimeout(500);
 assert.equal((await order())[0], 'Pay rent');
-// reschedule box: Mail letter → this week
+// drag "Water plants" onto the timeline → it gets a time and leaves Anytime
+const from = +(await page.locator('.tl-area').getAttribute('data-from'));
+await dragTo('Water plants', '.tl-area', (17 - from) * 56 + 10);
+await toastWait('Water plants · 5:00pm');
+await page.waitForSelector('.tl-ev:has-text("Water plants")');
+assert.ok(!(await order()).includes('Water plants'));
+await shot('09b-timeline');
+// reschedule box: Mail letter → this week (back to the Backlog)
 await page.getByRole('button', { name: 'Reschedule Mail letter' }).click();
 await page.waitForSelector('#sheet:not([hidden])');
 await shot('13-resched');
 await sheetBtn0('This week').click();
-await page.waitForSelector('.sec:has-text("Still this week") >> text=Mail letter');
-// week view shows the week; last week shows what happened
+await page.locator('.drawer-h').click();
+await page.waitForSelector('#drawer .row:has-text("Mail letter")');
+await page.locator('.drawer-h').click();
+// week view; swipe the strip back to last week
 await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
 await page.waitForSelector('.day-sec:has-text("Tue Jan 13") >> text=Call grandma');
 await page.waitForSelector('.day-sec:has-text("Tue Jan 13") >> text=Pick up suit');
-await shot('10-schedule-week');
-await page.getByRole('button', { name: 'Previous' }).click();
-assert.equal(await page.locator('#title').textContent(), 'Last week');
+await shot('10-plan-week');
+await page.evaluate(() => {
+  const s = document.querySelector('.wstrip'); const r = s.getBoundingClientRect();
+  const t = (x) => new Touch({ identifier: 2, target: s, clientX: x, clientY: r.top + 20 });
+  s.dispatchEvent(new TouchEvent('touchstart', { touches: [t(100)], changedTouches: [t(100)], bubbles: true }));
+  s.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [t(300)], bubbles: true }));
+});
 await page.waitForSelector('.day-sec:has-text("Mon Jan 5") >> text=Done · 8:00am · 182.4 lb');
 await page.waitForSelector('.day-sec:has-text("Tue Jan 6") >> .row.rec.bad:has-text("15-min run")'); // missed (Tuesday)
-await shot('11-schedule-last-week');
-// quarter view
-await page.locator('#view .seg').getByRole('button', { name: 'Quarter', exact: true }).click();
-assert.equal(await page.locator('#title').textContent(), 'This quarter');
-await page.waitForSelector('.row:has-text("Week of Jan 11 (this week)")');
-await shot('12-schedule-quarter');
-await page.locator('.row', { hasText: 'Week of Jan 4' }).click();
-assert.equal(await page.locator('#title').textContent(), 'Last week');
-await page.locator('#view .seg').getByRole('button', { name: 'Day', exact: true }).click();
-// Tuesday arrives: planned weekly task is on today; checking it off completes the weekly task
+await shot('11-plan-last-week');
+// month view
+await page.locator('#view .seg').getByRole('button', { name: 'Month', exact: true }).click();
+assert.equal(await page.locator('.mv-day.today .mv-num').textContent(), '11');
+await shot('12-plan-month');
+await page.locator('.mv-day', { has: page.locator('.mv-num', { hasText: /^5$/ }) }).first().click();
+await page.waitForSelector('.sec:has-text("What happened") >> text=Weigh-in');
+// Tuesday arrives: planned weekly task is on today; checking it off completes it and hides it
 await page.clock.setFixedTime(T('2026-01-13T07:00:00-06:00'));
 await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 await page.waitForTimeout(400);
 if (await page.locator('#sheet:not([hidden])').count()) await page.click('#sheet [data-close].icon-btn');
-await page.getByRole('button', { name: 'Back to today' }).click().catch(() => {});
-await page.waitForSelector('.sec:has-text("Tasks") ul.reorder >> text=Call grandma');
+await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().catch(() => {});
+await page.waitForSelector('#view ul.anytime >> text=Call grandma');
 await page.getByRole('button', { name: 'Complete Call grandma' }).click();
-await page.locator('#view .seg').getByRole('button', { name: 'Week', exact: true }).click();
-await page.waitForSelector('.sec:has-text("This week, any day") .row.done:has-text("Call grandma")');
-await page.locator('#view .seg').getByRole('button', { name: 'Day', exact: true }).click();
+await page.waitForTimeout(300);
+assert.equal(await page.locator('#view ul.anytime .t', { hasText: 'Call grandma' }).count(), 0);
+await page.locator('.done-toggle').click();
+await page.waitForSelector('.done-sec .row.done:has-text("Call grandma")');
+await page.locator('.drawer-h').click();
+assert.equal(await page.locator('#drawer .row', { hasText: 'Call grandma' }).count(), 0);
+await page.locator('.drawer-h').click();
 
 // dark mode render
 await page.emulateMedia({ colorScheme: 'dark' });
-await page.goto('http://localhost:8765/index.html#today');
-await shot('08-today-dark');
+await page.goto('http://localhost:8765/index.html#plan');
+await shot('08-plan-dark');
 
 // reload persists
 await page.reload();
