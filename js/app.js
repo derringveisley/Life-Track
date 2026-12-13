@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v18';
+const APP_VERSION = 'v19';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -436,7 +436,7 @@ const hourLabel = hr => hr === 0 || hr === 24 ? '12am' : hr < 12 ? hr + 'am' : h
 // tall as it is long (15 min = a quarter row), so a 2-hour task spans two rows. Overlapping tasks sit side
 // by side. The Anytime strip sits after the current hour's row (other days: after the first row) and is the
 // only part that grows; a task running across it is drawn in two pieces.
-const HOUR_PX = 80;
+const HOUR_PX = 56;
 function timeline(d, timed, band) {
   const isToday = d === today();
   const nowH = isToday ? now().getHours() : -1;
@@ -500,7 +500,7 @@ function tlBlock(p, ncol, d, lo) {
   const top = (p.ps - lo) / 60 * HOUR_PX, height = (p.pe - p.ps) / 60 * HOUR_PX - 2;
   const w = 100 / ncol;
   const endLabel = D.hhmmLabel(fromMin(Math.min(p.e, 24 * 60 - 1)));
-  const size = height < 26 ? ' tiny' : height < 50 ? ' short' : '';
+  const size = height < 20 ? ' tiny' : height < 40 ? ' short' : '';
   const el = h('div', {
     class: 'tl-ev' + size + (it.src ? ' cal' : '') + (done ? ' done' : '') + (late ? ' late' : '') + (ncol / p.span > 1.5 ? ' narrow' : '') + (cont ? ' cont' : ''),
     'data-id': it.id, 'data-start': taskTime(it),

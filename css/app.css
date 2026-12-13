@@ -366,3 +366,8 @@ body.dragging-now .any-strip.none { display: flex; }
 .tl-ev.tiny .tl-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tl-ev.narrow.short .tl-m, .tl-ev.narrow.tiny .tl-m { display: none; }
 .tl-ev.narrow { padding-right: 4px; }
+.tl-ev.tiny .tl-t { font-size: 11px; line-height: 1; }
+.tl-ev.tiny .check.mini { width: 11px; height: 11px; border-width: 1.5px; }
+.tl-ev.tiny .check.mini.on::after { width: 5px; height: 3px; }
+.tl-ev.short .tl-t { font-size: 13px; }
+.tl-ev.short .check.mini { width: 18px; height: 18px; }
