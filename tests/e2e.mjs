@@ -334,8 +334,17 @@ await page.waitForSelector('.slot[data-hour="8"] .tl-ev:has-text("Return library
 await page.clock.setFixedTime(T('2026-01-13T09:00:00-06:00'));
 await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().catch(() => {});
 await page.evaluate(() => { location.hash = '#goals'; }); await page.evaluate(() => { location.hash = '#plan'; });
-await page.waitForSelector('#view .anytime .chip-any.late:has-text("Return library book")');
-assert.equal(await page.locator('.slot[data-hour="8"] .tl-ev', { hasText: 'Return library book' }).count(), 0);
+// it stays in its hour, red
+await page.waitForSelector('.slot[data-hour="8"] .tl-ev.late:has-text("Return library book")');
+assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Return library book' }).count(), 0);
+// drag the late task to a later hour (bottom of the 10am row → 10:45) …
+await dragTo('Return library book', '.slot[data-hour="10"]', 40);
+await page.waitForSelector('.slot[data-hour="10"] .tl-ev:not(.late):has-text("Return library book") >> text=10:45am');
+// … then move it within that hour block (top of the row → 10:00), keeping its length
+await page.waitForTimeout(500);
+await dragTo('Return library book', '.slot[data-hour="10"]', 3);
+await page.waitForSelector('.slot[data-hour="10"] .tl-ev:has-text("Return library book") >> text=10:00am – 10:30am');
+
 await shot('09d-late-and-done');
 await page.locator('.drawer-h').click();
 assert.equal(await page.locator('#drawer .row', { hasText: 'Call grandma' }).count(), 0);

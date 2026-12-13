@@ -330,6 +330,7 @@ body.dragging-now .any-strip.none { display: flex; }
 /* completed items stay in place, grayed */
 .tl-ev.done, .chip-any.done { opacity: .5; filter: grayscale(1); }
 .chip-any.done .chip-t, .tl-ev.done .tl-t { text-decoration: line-through; }
-.chip-was { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--warn); }
-.chip-any.late { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.tl-ev.late { background: color-mix(in srgb, var(--warn) 12%, var(--bg)); border-left-color: var(--warn); }
+.tl-ev.late .tl-t, .tl-ev.late .tl-m { color: var(--warn); }
+.tl-ev { touch-action: manipulation; }
 .chip-any { touch-action: manipulation; }

@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v12';
+const APP_VERSION = 'v13';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -383,13 +383,10 @@ function dayView(d) {
   const wrap = h('div');
   if (d < t) { wrap.append(pastDay(d)); return wrap; }
   if (d === t) { const pc = progressCard(); if (pc) wrap.append(pc); }
-  // Completed items stay where they are (grayed). Today, a timed task whose time has passed without
-  // being checked off drops into Anytime (calendar events stay put).
+  // Completed items stay where they are (grayed); late ones (time passed, not done) show red in their hour.
   const items = dayItems(d);
-  const nowM = d === t ? now().getHours() * 60 + now().getMinutes() : -1;
-  const overdue = it => d === t && !it.src && !!taskTime(it) && !itemDone(it, d) && endMin(it) <= nowM;
-  const timed = items.filter(it => taskTime(it) && !overdue(it));
-  const untimed = C.sortByDayOrder(state, d, items.filter(it => !taskTime(it) || overdue(it)));
+  const timed = items.filter(it => taskTime(it));
+  const untimed = C.sortByDayOrder(state, d, items.filter(it => !taskTime(it)));
   const band = anytimeGroup(d, untimed);
   if (d === t) {
     const gets = C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active' || (g.status === 'done' && g.doneDay === t));
@@ -412,11 +409,9 @@ function anytimeGroup(d, untimed) {
 function anyChip(it, d) {
   const t = today();
   const done = itemDone(it, d);
-  const tm = taskTime(it);   // only set for an overdue timed task shown here
-  const el = h('div', { class: 'chip-any' + (done ? ' done' : '') + (tm ? ' late' : ''), 'data-id': it.id },
+  const el = h('div', { class: 'chip-any' + (done ? ' done' : ''), 'data-id': it.id },
     d === t ? h('button', { class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false', 'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done) }) : null,
-    h('button', { class: 'chip-t', type: 'button', 'aria-label': `${it.title}, ${tm ? 'was ' + D.hhmmLabel(tm) : 'anytime'}. Options`, onclick: () => openActions(it, { day: d }) },
-      it.title, tm ? h('span', { class: 'chip-was' }, D.hhmmLabel(tm)) : null));
+    h('button', { class: 'chip-t', type: 'button', 'aria-label': `${it.title}, anytime. Options`, onclick: () => openActions(it, { day: d }) }, it.title));
   if (!it.src && !done) el.dataset.drag = 'anytime';
   return el;
 }
@@ -474,15 +469,16 @@ function slotItem(it, d) {
   const done = itemDone(it, d);
   const s0 = toMin(taskTime(it));
   const endLabel = D.hhmmLabel(fromMin(Math.min(Math.max(endMin(it), s0 + 15), 24 * 60 - 1)));
-  const el = h('div', { class: 'tl-ev' + (it.src ? ' cal' : '') + (done ? ' done' : ''), 'data-id': it.id },
+  const late = d === t && !it.src && !done && endMin(it) <= now().getHours() * 60 + now().getMinutes();
+  const el = h('div', { class: 'tl-ev' + (it.src ? ' cal' : '') + (done ? ' done' : '') + (late ? ' late' : ''), 'data-id': it.id },
     d === t && !it.src ? h('button', {
       class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false',
       'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done),
     }) : null,
     h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${D.hhmmLabel(taskTime(it))}. Options`, onclick: () => openActions(it, { day: d }) },
       h('span', { class: 'tl-t' }, it.title),
-      h('span', { class: 'tl-m' }, `${D.hhmmLabel(taskTime(it))} – ${endLabel}`, it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '')));
-  if (!it.src && d >= t) el.dataset.drag = 'slot';
+      h('span', { class: 'tl-m' }, `${D.hhmmLabel(taskTime(it))} – ${endLabel}`, it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '', late ? ' · not done' : '')));
+  if (!it.src && !done && d >= t) el.dataset.drag = 'slot';
   return el;
 }
 
@@ -1626,7 +1622,7 @@ const DRAG_HOLD_MS = 380;
 document.addEventListener('touchstart', e => {
   const li = e.target.closest('[data-drag][data-id]');
   const ctl = e.target.closest('button, a, input, select');
-  if (!li || e.touches.length !== 1 || (ctl && !ctl.matches('.chip-t'))) return;
+  if (!li || e.touches.length !== 1 || (ctl && !ctl.matches('.chip-t, .tl-body'))) return;
   const p = e.touches[0];
   drag = { li, src: li.dataset.drag, id: li.dataset.id, x0: p.clientX, y0: p.clientY, x: p.clientX, y: p.clientY, active: false };
   drag.timer = setTimeout(startDrag, DRAG_HOLD_MS);
@@ -1758,7 +1754,8 @@ function dropOn(d, target) {
         return;
       }
       if (it.kind === 'task' && it.level === 'day' && !it.recur && it.period !== target.day) C.reschedule(state, it.id, { level: 'day', day: target.day }, now());
-      try { C.setTime(state, it.id, target.day, target.time, now()); }
+      if (taskTime(it) === target.time && it.sched && it.sched.date === target.day) return;
+      try { C.setTime(state, it.id, target.day, target.time, now(), it.sched && it.sched.dur); }
       catch (e) {
         if (d.src === 'backlog' && C.isPlannable(it)) { C.planItem(state, it.id, target.day, now()); commit(); toast(e.message + ' · planned for ' + dayWord(target.day), 3600); return; }
         throw e;

@@ -43,9 +43,11 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     tasks dragged to a time keep the time from then on.
   - **Completed items stay where they are and turn gray** (struck through), in the hour rows, the Anytime
     chips and Get today. Tap the check again to undo.
-  - **Late items**: today, a timed task whose end time has passed without being checked off moves into
-    the Anytime chips, marked with its old time in red (calendar events stay in their hour). Drag it onto a
-    later hour, use Set a time…, or just check it off.
+  - **Late items**: today, a timed task whose end time has passed without being checked off stays in its
+    hour, shown in red with "not done". Check it off, or drag it to a later time.
+  - **Moving timed tasks**: hold a task in an hour row and drag it — within the same hour (top of the row =
+    :00, then :15, :30, :45 going down) or to another hour, today or later. Its length is kept; the Google
+    Calendar event moves with it.
   - **Set a time… / Change time…** in a task's options gives it a time without dragging.
   - Anytime chips wrap onto more lines (no sideways scrolling) so hold-and-drag works on iPhone.
 - **Week view**: each day's items; completed ones grayed.
