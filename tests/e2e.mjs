@@ -347,6 +347,11 @@ assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Return lib
 await page.waitForTimeout(500);
 await dragTo('Return library book', '.slot[data-hour="10"]', 3);
 await page.waitForSelector('.slot[data-hour="10"] .tl-ev:has-text("Return library book") >> text=10:00am – 10:30am');
+// … and into an earlier hour today (it's 9:00 → 7:00 is allowed; it then shows as not done)
+await page.waitForTimeout(500);
+await page.evaluate(() => scrollTo(0, 0));
+await dragTo('Return library book', '.slot[data-hour="7"]', 3);
+await page.waitForSelector('.slot[data-hour="7"] .tl-ev.late:has-text("Return library book") >> text=7:00am – 7:30am');
 
 await shot('09d-late-and-done');
 await page.locator('.drawer-h').click();

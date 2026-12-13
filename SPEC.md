@@ -37,7 +37,7 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     can be dropped back to Anytime.
   - **Get today** (open gets) above the plan.
   - **Drag** (hold 0.4 s): from Anytime, the Backlog or an hour row onto an hour row gives it that time —
-    top of the row = :00, then :15, :30, :45 going down (never in the past) — and puts it on Google Calendar.
+    top of the row = :00, then :15, :30, :45 going down; earlier hours today are allowed — and puts it on Google Calendar.
     Onto Anytime removes the time; onto a day in the strip or month grid moves it to that day (a timed task
     keeps its time). Repeating weekly/quarterly tasks can't take a time by drag (edit them). Repeating daily
     tasks dragged to a time keep the time from then on.
@@ -47,7 +47,7 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     hour, shown in red with "not done", **and** as a red chip in Anytime marked with its time. Check off
     either one, or drag either to a later time (both update).
   - **Moving timed tasks**: hold a task in an hour row and drag it — within the same hour (top of the row =
-    :00, then :15, :30, :45 going down) or to another hour, today or later. Its length is kept; the Google
+    :00, then :15, :30, :45 going down) or to another hour, including earlier hours today (it then shows as not done until checked off). Its length is kept; the Google
     Calendar event moves with it.
   - **Set a time… / Change time…** in a task's options gives it a time without dragging.
   - Anytime chips wrap onto more lines (no sideways scrolling) so hold-and-drag works on iPhone.

@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v14';
+const APP_VERSION = 'v15';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -458,7 +458,7 @@ function timeline(d, timed, band) {
 
 function slotRow(d, hr, items, nowH) {
   const past = nowH >= 0 && hr < nowH, cur = hr === nowH;
-  const canDrop = !past && d >= today();
+  const canDrop = d >= today();   // earlier hours today are fine too
   return h('div', {
     class: 'slot' + (past ? ' past' : '') + (cur ? ' now' : '') + (items.length ? '' : ' free'),
     'data-slot-day': canDrop ? d : null, 'data-hour': hr,
@@ -1206,7 +1206,6 @@ function openSetTime(it, day) {
     h('button', { class: 'btn primary block', type: 'button', onclick: () => {
       const v = inp.value;
       if (!/^\d\d:\d\d$/.test(v)) { toast('Pick a time'); return; }
-      if (day === t) { const n = now(); if (toMin(v) < n.getHours() * 60 + n.getMinutes()) { toast('Pick a time later today'); return; } }
       closeSheet();
       act(() => C.setTime(state, it.id, day, v, now(), it.sched && it.sched.dur));
       toast(`${it.title} · ${D.hhmmLabel(v)}`);
@@ -1697,7 +1696,6 @@ function findTarget() {
   if (slot) {
     const hr = +slot.dataset.hour, r = slot.getBoundingClientRect();
     let m = hr * 60 + Math.min(3, Math.max(0, Math.floor((drag.y - r.top) / r.height * 4))) * 15;
-    if (slot.dataset.slotDay === t) { const n = now(); const nm = n.getHours() * 60 + n.getMinutes(); if (m < nm) m = Math.min(hr * 60 + 45, Math.ceil(nm / 15) * 15); }
     slot.classList.add('drop-on');
     slot.append(h('div', { class: 'drop-time' }, h('span', null, D.hhmmLabel(fromMin(m)))));
     drag.target = { kind: 'time', day: slot.dataset.slotDay, time: fromMin(m) };
