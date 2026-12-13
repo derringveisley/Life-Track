@@ -393,15 +393,16 @@ function dayView(d) {
     return li;
   });
   const ul = h('ul', { class: 'list anytime', 'data-day': d }, rows.length ? rows : h('li', { class: 'empty-li' }, d === t ? 'Nothing left without a time. Pull tasks up from Backlog or tap +.' : 'Nothing yet. Drag something here from Backlog or tap +.'));
-  wrap.append(sec('Anytime', linkBtn('Add', () => openForm({ kind: 'task', level: 'day', day: d })), ul,
-    rows.length ? h('p', { class: 'hint' }, rows.length > 1 ? 'Hold a task to drag it: up or down for priority, onto the timeline for a time, or onto a day.' : 'Hold a task to drag it onto the timeline for a time, or onto another day.') : null));
+  const band = h('div', { class: 'tl-band' },
+    h('div', { class: 'sec-h' }, h('h2', null, 'Anytime'), linkBtn('Add', () => openForm({ kind: 'task', level: 'day', day: d }))), ul,
+    rows.length ? h('p', { class: 'hint' }, rows.length > 1 ? 'Hold a task to drag it: up or down for priority, onto the timeline for a time, or onto a day.' : 'Hold a task to drag it onto the timeline for a time, or onto another day.') : null);
   if (d === t) {
     const gets = C.listFor(state, 'get', 'today', t);
     const openGets = gets.filter(g => g.status === 'active');
     if (openGets.length) wrap.append(sec('Get today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })), list(openGets.map(getRow))));
     done.push(...gets.filter(g => g.status === 'done' && g.doneDay === t));
   }
-  wrap.append(timeline(d, timed));
+  wrap.append(timeline(d, timed, band));
   if (d > t && D.diffDays(t, d) > 7) wrap.append(h('p', { class: 'hint' }, 'Google Calendar events show up to a week ahead.'));
   if (done.length) wrap.append(doneSection(done, d));
   return wrap;
@@ -426,17 +427,38 @@ function endMin(it) {
 }
 const hourLabel = hr => hr === 0 || hr === 24 ? '12am' : hr < 12 ? hr + 'am' : hr === 12 ? '12pm' : (hr - 12) + 'pm';
 
-function timeline(d, timed) {
+// Untimed (Anytime) tasks sit inside the timeline at the end of the upcoming hour
+// (today: the next full hour after now; other days: the top of the day).
+function timeline(d, timed, band) {
+  const isToday = d === today();
   let from = 7, to = 22;
-  if (d === today()) from = Math.min(from, now().getHours());
+  const nowM = isToday ? now().getHours() * 60 + now().getMinutes() : 0;
+  if (isToday) from = Math.min(from, now().getHours());
   for (const it of timed) { from = Math.min(from, Math.floor(toMin(taskTime(it)) / 60)); to = Math.max(to, Math.ceil(endMin(it) / 60)); }
-  to = Math.min(24, to);
-  const area = h('div', { class: 'tl-area', 'data-tl-day': d, 'data-from': from, 'data-to': to });
-  const grid = h('div', { class: 'tl', style: `height:${(to - from) * HOUR_PX}px` });
-  for (let hr = from; hr < to; hr++) grid.append(h('div', { class: 'tl-hour', style: `top:${(hr - from) * HOUR_PX}px` }, h('span', { class: 'tl-label' }, hourLabel(hr))));
-  grid.append(area);
-  // side-by-side columns for overlapping events
+  let split = isToday ? Math.floor(nowM / 60) + 1 : from;
+  to = Math.min(24, Math.max(to, split));
+  // don't cut through an event that crosses the split
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const it of timed) { const s0 = toMin(taskTime(it)); if (s0 < split * 60 && endMin(it) > split * 60) { split = Math.min(24, Math.ceil(endMin(it) / 60)); moved = true; } }
+  }
+  to = Math.max(to, split);
   const evs = timed.map(it => ({ it, s: toMin(taskTime(it)), e: Math.max(endMin(it), toMin(taskTime(it)) + 15) })).sort((a, b) => a.s - b.s || b.e - a.e);
+  const parts = [];
+  if (split > from) parts.push(grid(d, from, split, evs.filter(ev => ev.s < split * 60), nowM, true));
+  parts.push(h('div', { class: 'tl-mark' }, h('span', { class: 'tl-label' }, hourLabel(split))), band);
+  if (to > split) parts.push(grid(d, split, to, evs.filter(ev => ev.s >= split * 60), nowM, false));
+  return h('section', { class: 'sec' }, h('div', { class: 'sec-h' }, h('h2', null, 'Timeline')),
+    timed.length ? null : h('p', { class: 'hint', style: 'margin:0 0 6px' }, 'Nothing at a set time. Drag a task onto an hour to give it one.'),
+    ...parts);
+}
+
+function grid(d, from, to, evs, nowM, firstLabel) {
+  const area = h('div', { class: 'tl-area', 'data-tl-day': d, 'data-from': from, 'data-to': to });
+  const g = h('div', { class: 'tl', style: `height:${(to - from) * HOUR_PX}px` });
+  for (let hr = firstLabel ? from : from + 1; hr < to; hr++) g.append(h('div', { class: 'tl-hour', style: `top:${(hr - from) * HOUR_PX}px` }, h('span', { class: 'tl-label' }, hourLabel(hr))));
+  g.append(area);
+  // side-by-side columns for overlapping events
   let cluster = [], end = -1;
   const flush = () => {
     const cols = [];
@@ -446,13 +468,8 @@ function timeline(d, timed) {
   };
   for (const ev of evs) { if (cluster.length && ev.s >= end) { flush(); end = -1; } cluster.push(ev); end = Math.max(end, ev.e); }
   if (cluster.length) flush();
-  if (d === today()) {
-    const n = now(), m = n.getHours() * 60 + n.getMinutes();
-    if (m >= from * 60 && m <= to * 60) area.append(h('div', { class: 'tl-now', style: `top:${(m - from * 60) / 60 * HOUR_PX}px`, 'aria-hidden': 'true' }));
-  }
-  return h('section', { class: 'sec' }, h('div', { class: 'sec-h' }, h('h2', null, 'Timeline')),
-    timed.length ? null : h('p', { class: 'hint', style: 'margin:0 0 6px' }, 'Nothing at a set time. Drag a task here to give it one.'),
-    grid);
+  if (d === today() && nowM >= from * 60 && nowM < to * 60) area.append(h('div', { class: 'tl-now', style: `top:${(nowM - from * 60) / 60 * HOUR_PX}px`, 'aria-hidden': 'true' }));
+  return g;
 }
 
 function tlBlock(ev, d, from) {
@@ -1074,7 +1091,7 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v6'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v7'));
   return wrap;
 }
 

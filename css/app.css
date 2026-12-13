@@ -253,6 +253,11 @@ ul.anytime { min-height: 52px; }
 .tl { position: relative; margin: 4px 0 8px; }
 .tl-hour { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--line); }
 .tl-label { position: absolute; left: 0; top: -8px; width: 44px; font-size: 11px; color: var(--muted); background: var(--bg); padding-right: 4px; text-align: right; }
+.tl-mark { position: relative; height: 0; border-top: 2px solid var(--cobalt); margin: 10px 0 0; }
+.tl-mark .tl-label { color: var(--cobalt); font-weight: 700; }
+.tl-band { margin: 0 0 14px 52px; padding-top: 10px; }
+.tl-band .sec-h { margin-bottom: 4px; }
+.tl-band .sec-h h2 { font-size: 15px; }
 .tl-area { position: absolute; left: 52px; right: 0; top: 0; bottom: 0; }
 .tl-ev { position: absolute; display: flex; align-items: flex-start; gap: 6px; padding: 5px 6px 4px 8px; border-radius: 8px; background: color-mix(in srgb, var(--cobalt) 14%, var(--bg)); border-left: 4px solid var(--cobalt); overflow: hidden; }
 .tl-ev.cal { background: color-mix(in srgb, var(--blue) 14%, var(--bg)); border-left-color: var(--blue); }

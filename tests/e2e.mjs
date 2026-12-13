@@ -261,12 +261,17 @@ await dragTo('Pay rent', '#view ul.anytime', null);
 await page.waitForTimeout(500);
 assert.equal((await order())[0], 'Pay rent');
 // drag "Water plants" onto the timeline → it gets a time and leaves Anytime
-const from = +(await page.locator('.tl-area').getAttribute('data-from'));
-await dragTo('Water plants', '.tl-area', (17 - from) * 56 + 10);
+// Anytime sits inside the timeline at the next full hour (it's 9:00 → 10am)
+const bandLabel = await page.locator('.tl-mark .tl-label').textContent();
+const areas = await page.locator('.tl-area').evaluateAll(els => els.map(e => [+e.dataset.from, +e.dataset.to]));
+const ai = areas.findIndex(([f, t]) => f <= 17 && 17 < t);
+const from = areas[ai][0];
+await dragTo('Water plants', `.tl-area[data-from="${from}"]`, (17 - from) * 56 + 10);
 await toastWait('Water plants · 5:00pm');
 await page.waitForSelector('.tl-ev:has-text("Water plants")');
 assert.ok(!(await order()).includes('Water plants'));
 await shot('09b-timeline');
+assert.equal(bandLabel, '10am'); // 9:00 now → end of the upcoming hour
 // reschedule box: Mail letter → this week (back to the Backlog)
 await page.getByRole('button', { name: 'Reschedule Mail letter' }).click();
 await page.waitForSelector('#sheet:not([hidden])');

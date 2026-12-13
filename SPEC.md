@@ -27,7 +27,9 @@ pulsing = syncing, grey = not connected) that shows words only when something is
   dark = to do). Tap a day; swipe the strip to change weeks; "Today" chip returns. Swiping elsewhere moves
   one day (Day view) or one week (Week view).
 - **Day view**:
-  - **Anytime** tray: untimed tasks for the day, in priority order (hold and drag to reorder).
+  - **Anytime** tray: untimed tasks for the day, in priority order (hold and drag to reorder). It sits
+    inside the timeline at the end of the upcoming hour (today at 2:20 → at the 3pm line; it moves down as
+    the day goes on). If an event crosses that hour, it goes just after the event. Other days: top of the day.
   - **Get today** (open gets).
   - **Timeline**: hour grid (7 AM–10 PM, stretched to fit events), a red "now" line today, timed tasks and
     calendar events as blocks (overlaps side by side). Tap the circle to complete, the block for actions.
