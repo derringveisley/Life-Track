@@ -29,7 +29,8 @@ pulsing = syncing, grey = not connected) that shows words only when something is
 - **Day view**:
   - **Hour-by-hour plan** (like a missionary daily planner): one row per hour, 6 AM–9 PM (stretched to fit
     anything earlier or later). Everything that starts in an hour **stacks in that hour's row** in time
-    order, so two or three appointments can share a slot. Today: past hours are dimmed and the current hour
+    order, so two or three appointments can share a slot. Items starting at **exactly the same time** sit
+    side by side on one line (showing the start time only; tap for details). Today: past hours are dimmed and the current hour
     is marked "now". Tap an empty part of a row to add a task at that hour (on the calendar).
   - **Anytime** (untimed) tasks: a strip of small chips labelled "Anytime" with a count, right after the
     current hour's row (it moves down as the day goes on; other days: after the first row). Tap the circle to complete, tap the title for options (incl. Reschedule…),

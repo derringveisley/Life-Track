@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -465,9 +465,20 @@ function slotRow(d, hr, items, nowH) {
   },
     h('div', { class: 'slot-h' }, hourLabel(hr), cur ? h('span', { class: 'slot-now' }, 'now') : null),
     h('div', { class: 'slot-body' },
-      items.map(it => slotItem(it, d)),
+      sameTimeRows(items, d),
       canDrop ? h('button', { class: 'slot-add', type: 'button', 'aria-label': `Add a task at ${hourLabel(hr)}`,
         onclick: () => openForm({ kind: 'task', level: 'day', day: d, time: fromMin(cur ? Math.min(hr * 60 + 45, Math.ceil((now().getHours() * 60 + now().getMinutes()) / 15) * 15) : hr * 60) }) }, items.length ? '' : '+') : null));
+}
+
+// Items starting at exactly the same time share one line, side by side.
+function sameTimeRows(items, d) {
+  const groups = [];
+  for (const it of items) {
+    const g = groups[groups.length - 1];
+    if (g && taskTime(g[0]) === taskTime(it)) g.push(it); else groups.push([it]);
+  }
+  return groups.map(g => g.length === 1 ? slotItem(g[0], d)
+    : h('div', { class: 'same-time' }, g.map(it => { const el = slotItem(it, d); el.classList.add('narrow'); return el; })));
 }
 
 function slotItem(it, d) {
@@ -483,7 +494,7 @@ function slotItem(it, d) {
     }) : null,
     h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${D.hhmmLabel(taskTime(it))}. Options`, onclick: () => openActions(it, { day: d }) },
       h('span', { class: 'tl-t' }, it.title),
-      h('span', { class: 'tl-m' }, `${D.hhmmLabel(taskTime(it))} – ${endLabel}`, it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '', late ? ' · not done' : '')));
+      h('span', { class: 'tl-m' }, D.hhmmLabel(taskTime(it)), h('span', { class: 'tl-end' }, ` – ${endLabel}`), it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '', late ? ' · not done' : '')));
   if (!it.src && !done && d >= t) el.dataset.drag = 'slot';
   return el;
 }

@@ -275,6 +275,14 @@ await fill('#fTitle', 'Feed the dog');
 await page.locator('#sheetBody input[type=time]').fill('17:15');
 await add();
 assert.deepEqual(await page.locator('.slot[data-hour="17"] .tl-t').allTextContents(), ['Water plants', 'Feed the dog']);
+// two at exactly 5:00 share one line, side by side
+await page.waitForTimeout(500);
+await page.locator('.slot[data-hour="17"] .slot-add').click();
+await fill('#fTitle', 'Take out trash');
+await add();
+assert.deepEqual(await page.locator('.slot[data-hour="17"] .same-time .tl-t').allTextContents(), ['Take out trash', 'Water plants']);
+const [b1, b2] = await page.locator('.slot[data-hour="17"] .same-time .tl-ev').evaluateAll(els => els.map(e => e.getBoundingClientRect().top));
+assert.equal(Math.round(b1), Math.round(b2));
 // Anytime chips sit right after the current hour's row
 assert.equal(await page.locator('.any-strip').evaluate(e => e.previousElementSibling.dataset.hour), '9');
 assert.deepEqual(await page.locator('.anytime.chips .chip-t').allTextContents(), ['Pay rent', '15-min run', 'Mail letter']);
