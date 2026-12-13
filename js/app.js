@@ -6,6 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
+const APP_VERSION = 'v11';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -1089,7 +1090,9 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v10'));
+  wrap.append(h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px' },
+    h('p', { class: 'hint' }, 'Life Track · works offline · ' + APP_VERSION),
+    h('button', { class: 'btn', type: 'button', onclick: checkForUpdate }, 'Check for updates')));
   return wrap;
 }
 
@@ -1793,8 +1796,31 @@ $('#view').addEventListener('touchend', e => {
 $('#settingsBtn').addEventListener('click', () => { location.hash = '#settings'; });
 $('#syncBtn').addEventListener('click', () => { if (conn) { toast(sync.status === 'err' ? sync.msg : 'Syncing…'); runSync(); } else location.hash = '#settings'; });
 
+// Updates: check whenever the app comes to the front; when a new version takes over, reload into it
+// (right away if no form is open, otherwise the next time the app goes to the background).
+let swReg = null, reloadPending = false;
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => { });
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; }).catch(() => { });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloadPending) return;
+    reloadPending = true;
+    if ($('#sheet').hidden) location.reload();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (reloadPending) location.reload(); }
+    else if (swReg) swReg.update().catch(() => { });
+  });
+}
+async function checkForUpdate() {
+  if (!swReg) { toast('Updates work only in the installed app'); return; }
+  toast('Checking for updates…');
+  try { await swReg.update(); } catch (_) { toast('Couldn’t check — are you online?'); return; }
+  const w = swReg.installing || swReg.waiting;
+  if (!w) { toast('You’re on the latest version (' + APP_VERSION + ')'); return; }
+  toast('Updating…');
+  // the new version takes over by itself; controllerchange reloads the page
+  setTimeout(() => { if (!reloadPending) location.reload(); }, 8000);
 }
 
 boot();
