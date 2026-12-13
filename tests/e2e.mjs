@@ -225,13 +225,13 @@ await page.locator('.drawer-h').click();
 await page.getByRole('button', { name: 'Plan Call grandma for Tue Jan 13' }).click();
 await toastWait('Planned for Tue Jan 13');
 await page.locator('.drawer-h').click();
-await page.waitForSelector('#view .anytime .tl-ev.any:has-text("Call grandma")');
+await page.waitForSelector('#view .anytime .chip-any:has-text("Call grandma")');
 await shot('09-plan-tuesday');
 // new task for that future day
 await fab();
 await fill('#fTitle', 'Pick up suit');
 await add();
-await page.waitForSelector('#view .anytime .tl-ev.any:has-text("Pick up suit")');
+await page.waitForSelector('#view .anytime .chip-any:has-text("Pick up suit")');
 // back to today
 await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click();
 assert.match(await page.locator('.ws-foot .muted').textContent(), /^Today/);
@@ -249,12 +249,12 @@ const dragTo = (srcText, targetSel, dy) => page.evaluate(async ({ srcText, targe
   const el = document.querySelector(targetSel);
   if (dy !== null) window.scrollTo(0, el.getBoundingClientRect().top + scrollY + dy - 300);
   await sleep(30);
-  const tr = el.getBoundingClientRect(), gx = tr.left + Math.min(120, tr.width / 2), gy = tr.top + (dy ?? 4);
+  const tr = el.getBoundingClientRect(), chips = el.classList.contains('chips'), gx = chips ? tr.left + 8 : tr.left + Math.min(120, tr.width / 2), gy = chips ? tr.top + tr.height / 2 : tr.top + (dy ?? 4);
   for (let i = 1; i <= 12; i++) { document.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(x + (gx - x) * i / 12, y + (gy - y) * i / 12)], changedTouches: [mk(gx, gy)], bubbles: true, cancelable: true })); await sleep(10); }
   document.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(gx, gy)], bubbles: true }));
 }, { srcText, targetSel, dy });
 // drag "Pay rent" (last) to the top of Anytime
-const order = async () => page.locator('#view .anytime > [data-id] .tl-t').allTextContents();
+const order = async () => page.locator('#view .anytime > [data-id] .chip-t').allTextContents();
 const before = await order();
 assert.equal(before[before.length - 1], 'Pay rent');
 await dragTo('Pay rent', '#view .anytime', null);
@@ -262,7 +262,7 @@ await page.waitForTimeout(500);
 assert.equal((await order())[0], 'Pay rent');
 // drag "Water plants" onto the timeline → it gets a time and leaves Anytime
 // hour-by-hour plan; Anytime sits at the end of the upcoming hour (it's 9:00 → after the 9am row)
-assert.equal(await page.locator('.anytime.stack').evaluate(e => e.closest('.slot').dataset.hour), '9');
+assert.equal(await page.locator('.any-strip').evaluate(e => e.previousElementSibling.dataset.hour), '9');
 assert.equal(await page.locator('.slot.now').getAttribute('data-hour'), '9');
 await dragTo('Water plants', '.slot[data-hour="17"]', 4);
 await toastWait('Water plants · 5:00pm');
@@ -275,16 +275,11 @@ await fill('#fTitle', 'Feed the dog');
 await page.locator('#sheetBody input[type=time]').fill('17:15');
 await add();
 assert.deepEqual(await page.locator('.slot[data-hour="17"] .tl-t').allTextContents(), ['Water plants', 'Feed the dog']);
-// Anytime as chips (Settings → Plan)
-await page.goto('http://localhost:8765/index.html#settings');
-await page.getByRole('button', { name: 'Chips', exact: true }).click();
-await page.goto('http://localhost:8765/index.html#plan');
+// Anytime chips sit right after the current hour's row
 assert.equal(await page.locator('.any-strip').evaluate(e => e.previousElementSibling.dataset.hour), '9');
 assert.deepEqual(await page.locator('.anytime.chips .chip-t').allTextContents(), ['Pay rent', '15-min run', 'Mail letter']);
 await shot('09c-chips');
-await page.goto('http://localhost:8765/index.html#settings');
-await page.getByRole('button', { name: 'In the hour', exact: true }).click();
-await page.goto('http://localhost:8765/index.html#plan');
+
 assert.ok(!(await order()).includes('Water plants'));
 await shot('09b-timeline');
 // reschedule box: Mail letter → this week (back to the Backlog)
@@ -325,7 +320,7 @@ await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().ca
 await page.waitForSelector('#view .anytime >> text=Call grandma');
 await page.getByRole('button', { name: 'Complete Call grandma' }).click();
 await page.waitForTimeout(300);
-assert.equal(await page.locator('#view .anytime .tl-t', { hasText: 'Call grandma' }).count(), 0);
+assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Call grandma' }).count(), 0);
 await page.locator('.done-toggle').click();
 await page.waitForSelector('.done-sec .row.done:has-text("Call grandma")');
 await page.locator('.drawer-h').click();

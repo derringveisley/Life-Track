@@ -311,16 +311,11 @@ body.has-drawer .fab { bottom: calc(76px + 60px + var(--safe-b)); }
 .drag-src { opacity: .35; }
 body.dragging-now { -webkit-user-select: none; user-select: none; }
 
-/* Anytime: stacked in the hour */
-.anytime.stack { display: flex; flex-direction: column; gap: 4px; }
-.tl-ev.any { background: transparent; border: 1.5px dashed color-mix(in srgb, var(--cobalt) 45%, var(--line)); border-left: 4px solid color-mix(in srgb, var(--cobalt) 45%, var(--line)); }
-.tl-ev.any .tl-t { font-weight: 500; }
-.any-tag { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+/* Anytime chips */
 .any-empty { display: none; padding: 8px; border: 1.5px dashed var(--line); border-radius: 8px; font-size: 13px; color: var(--muted); text-align: center; }
 body.dragging-now .any-empty { display: block; }
 .anytime .drop-ph { height: 30px; border-radius: 8px; border: 2px dashed var(--blue); list-style: none; }
 .anytime .drop-ph.v { width: 44px; height: 32px; flex: none; }
-/* Anytime: chips */
 .any-strip { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .any-strip.none { display: none; }
 body.dragging-now .any-strip.none { display: flex; }

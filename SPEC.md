@@ -31,15 +31,11 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     anything earlier or later). Everything that starts in an hour **stacks in that hour's row** in time
     order, so two or three appointments can share a slot. Today: past hours are dimmed and the current hour
     is marked "now". Tap an empty part of a row to add a task at that hour (on the calendar).
-  - **Anytime** (untimed) tasks sit at the end of the upcoming hour: today, in/after the current hour's row
-    (they move down as the day goes on); other days, the first row. Two styles (Settings → Plan):
-    - **In the hour** (default): one-line items with a dashed outline and an "anytime" tag, stacked in
-      the current hour's row under its timed items.
-    - **Chips**: a strip of small pills right after the current hour's row, labelled "Anytime" with a
-      count; swipe it sideways when there are many.
-    Either way: tap the circle to complete, tap the title for options (incl. Reschedule…), hold and drag to
-    reorder or onto an hour. While dragging, an empty Anytime spot appears so a timed task can be dropped
-    back to Anytime.
+  - **Anytime** (untimed) tasks: a strip of small chips labelled "Anytime" with a count, right after the
+    current hour's row (it moves down as the day goes on; other days: after the first row). Swipe it
+    sideways when there are many. Tap the circle to complete, tap the title for options (incl. Reschedule…),
+    hold and drag to reorder or onto an hour. While dragging, an empty Anytime strip appears so a timed task
+    can be dropped back to Anytime.
   - **Get today** (open gets) above the plan.
   - **Drag** (hold 0.4 s): from Anytime, the Backlog or an hour row onto an hour row gives it that time —
     top of the row = :00, then :15, :30, :45 going down (never in the past) — and puts it on Google Calendar.

@@ -400,28 +400,13 @@ function dayView(d) {
   return wrap;
 }
 
-// Anytime (untimed) tasks — two styles, picked in Settings:
-//  'hour'  → light dashed items stacked in the current hour's row (other days: the first row)
-//  'chips' → a strip of small pills right after the current hour's row
-const anyStyle = () => ui.anyStyle === 'chips' ? 'chips' : 'hour';
+// Anytime (untimed) tasks: a strip of chips right after the current hour's row (other days: the first row).
 function anytimeGroup(d, untimed) {
-  const t = today();
-  const chips = anyStyle() === 'chips';
-  const els = untimed.map(it => chips ? anyChip(it, d) : anyItem(it, d));
-  const grp = h('div', { class: 'anytime ' + (chips ? 'chips' : 'stack'), 'data-day': d, 'aria-label': 'Anytime' },
+  const els = untimed.map(it => anyChip(it, d));
+  const grp = h('div', { class: 'anytime chips', 'data-day': d, 'aria-label': 'Anytime' },
     els.length ? els : h('div', { class: 'any-empty' }, 'Drop here for anytime'));
-  if (!chips) return grp;
   return h('div', { class: 'any-strip' + (els.length ? '' : ' none') },
     h('span', { class: 'any-lab' }, 'Anytime', els.length ? h('b', null, String(els.length)) : null), grp);
-}
-function anyItem(it, d) {
-  const t = today();
-  const el = h('div', { class: 'tl-ev any', 'data-id': it.id },
-    d === t ? h('button', { class: 'check mini', type: 'button', 'aria-pressed': 'false', 'aria-label': 'Complete ' + it.title, onclick: () => toggleTask(it, d, false) }) : null,
-    h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, anytime. Options`, onclick: () => openActions(it, { day: d }) },
-      h('span', { class: 'tl-t' }, it.title), h('span', { class: 'any-tag' }, 'anytime')));
-  if (!it.src) el.dataset.drag = 'anytime';
-  return el;
 }
 function anyChip(it, d) {
   const t = today();
@@ -465,29 +450,27 @@ function timeline(d, timed, band) {
     (byHour[Math.floor(toMin(taskTime(it)) / 60)] ||= []).push(it);
   }
   const anyHr = isToday ? nowH : from;     // the row whose end is the upcoming hour
-  const chips = anyStyle() === 'chips';
   const rows = [];
   for (let hr = from; hr < to; hr++) {
-    rows.push(slotRow(d, hr, byHour[hr] || [], nowH, !chips && hr === anyHr ? band : null));
-    if (chips && hr === anyHr) rows.push(band);
+    rows.push(slotRow(d, hr, byHour[hr] || [], nowH));
+    if (hr === anyHr) rows.push(band);
   }
   return h('section', { class: 'sec' }, h('div', { class: 'sec-h' }, h('h2', null, 'Day plan')),
     h('div', { class: 'slots' }, rows));
 }
 
-function slotRow(d, hr, items, nowH, extra) {
+function slotRow(d, hr, items, nowH) {
   const past = nowH >= 0 && hr < nowH, cur = hr === nowH;
   const canDrop = !past && d >= today();
   return h('div', {
-    class: 'slot' + (past ? ' past' : '') + (cur ? ' now' : '') + (items.length || extra ? '' : ' free'),
+    class: 'slot' + (past ? ' past' : '') + (cur ? ' now' : '') + (items.length ? '' : ' free'),
     'data-slot-day': canDrop ? d : null, 'data-hour': hr,
   },
     h('div', { class: 'slot-h' }, hourLabel(hr), cur ? h('span', { class: 'slot-now' }, 'now') : null),
     h('div', { class: 'slot-body' },
       items.map(it => slotItem(it, d)),
-      extra,
       canDrop ? h('button', { class: 'slot-add', type: 'button', 'aria-label': `Add a task at ${hourLabel(hr)}`,
-        onclick: () => openForm({ kind: 'task', level: 'day', day: d, time: fromMin(cur ? Math.min(hr * 60 + 45, Math.ceil((now().getHours() * 60 + now().getMinutes()) / 15) * 15) : hr * 60) }) }, items.length || extra ? '' : '+') : null));
+        onclick: () => openForm({ kind: 'task', level: 'day', day: d, time: fromMin(cur ? Math.min(hr * 60 + 45, Math.ceil((now().getHours() * 60 + now().getMinutes()) / 15) * 15) : hr * 60) }) }, items.length ? '' : '+') : null));
 }
 
 function slotItem(it, d) {
@@ -1096,10 +1079,6 @@ function viewSettings() {
   wrap.append(sec('Daily check-in', null, h('div', { class: 'card' },
     h('div', { class: 'field', style: 'margin:0' }, h('label', { for: 'checkinTime' }, 'Ask for goal progress from'), ciIn,
       h('p', { class: 'hint' }, 'From this time, Plan asks where you are on each goal. If you miss a day, it asks about yesterday the next time you open the app.')))));
-  wrap.append(sec('Plan', null, h('div', { class: 'card' },
-    h('div', { class: 'field' }, h('span', { class: 'lab' }, 'Anytime tasks'),
-      segmented([['hour', 'In the hour'], ['chips', 'Chips']], anyStyle(), v => { ui.anyStyle = v; setSetting('ui', ui); render(); }),
-      h('p', { class: 'hint' }, anyStyle() === 'chips' ? 'A strip of small pills after the current hour. Swipe it sideways if there are many.' : 'Stacked in the current hour’s row with a dashed outline.')))));
   wrap.append(remindersSection());
   wrap.append(sec('Your data', null, h('div', { class: 'card' },
     h('p', { style: 'margin-top:0' }, 'Everything is stored on this phone and backed up to a hidden tab in your sheet each sync.'),
@@ -1110,7 +1089,7 @@ function viewSettings() {
         },
       }, 'Copy data (JSON)'),
       h('button', { class: 'btn danger', type: 'button', onclick: eraseAll }, 'Erase everything')))));
-  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v9'));
+  wrap.append(h('p', { class: 'hint' }, 'Life Track · works offline · v10'));
   return wrap;
 }
 
@@ -1632,7 +1611,7 @@ const DRAG_HOLD_MS = 380;
 document.addEventListener('touchstart', e => {
   const li = e.target.closest('[data-drag][data-id]');
   const ctl = e.target.closest('button, a, input, select');
-  if (!li || e.touches.length !== 1 || (ctl && !ctl.matches('.tl-body, .chip-t'))) return;
+  if (!li || e.touches.length !== 1 || (ctl && !ctl.matches('.chip-t'))) return;
   const p = e.touches[0];
   drag = { li, src: li.dataset.drag, id: li.dataset.id, x0: p.clientX, y0: p.clientY, x: p.clientX, y: p.clientY, active: false };
   drag.timer = setTimeout(startDrag, DRAG_HOLD_MS);
