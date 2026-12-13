@@ -249,7 +249,7 @@ const dragTo = (srcText, targetSel, dy) => page.evaluate(async ({ srcText, targe
   const el = document.querySelector(targetSel);
   if (dy !== null) window.scrollTo(0, el.getBoundingClientRect().top + scrollY + dy - 300);
   await sleep(30);
-  const tr = el.getBoundingClientRect(), chips = el.classList.contains('chips'), gx = chips ? tr.left + 8 : tr.left + Math.min(120, tr.width / 2), gy = chips ? tr.top + tr.height / 2 : tr.top + (dy ?? 4);
+  const tr = el.getBoundingClientRect(), chips = el.classList.contains('chips'), gx = chips ? tr.left + 8 : tr.left + Math.min(120, tr.width / 2), gy = chips ? tr.top + 12 : tr.top + (dy ?? 4);
   for (let i = 1; i <= 12; i++) { document.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(x + (gx - x) * i / 12, y + (gy - y) * i / 12)], changedTouches: [mk(gx, gy)], bubbles: true, cancelable: true })); await sleep(10); }
   document.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(gx, gy)], bubbles: true }));
 }, { srcText, targetSel, dy });
@@ -320,9 +320,23 @@ await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().ca
 await page.waitForSelector('#view .anytime >> text=Call grandma');
 await page.getByRole('button', { name: 'Complete Call grandma' }).click();
 await page.waitForTimeout(300);
-assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Call grandma' }).count(), 0);
-await page.locator('.done-toggle').click();
-await page.waitForSelector('.done-sec .row.done:has-text("Call grandma")');
+// completed: stays in place, grayed
+await page.waitForSelector('#view .anytime .chip-any.done:has-text("Call grandma")');
+assert.equal(await page.locator('.done-toggle').count(), 0);
+// Set a time… from the options sheet (no drag)
+await fab(); await fill('#fTitle', 'Return library book'); await add();
+await page.getByRole('button', { name: 'Return library book, anytime. Options' }).click();
+await sheetBtn0('Set a time…').click();
+await page.locator('#sheetBody input[type=time]').fill('08:00');
+await sheetBtn0('Save').click();
+await page.waitForSelector('.slot[data-hour="8"] .tl-ev:has-text("Return library book")');
+// its time passes without a check-off → it drops into Anytime, marked with its old time
+await page.clock.setFixedTime(T('2026-01-13T09:00:00-06:00'));
+await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().catch(() => {});
+await page.evaluate(() => { location.hash = '#goals'; }); await page.evaluate(() => { location.hash = '#plan'; });
+await page.waitForSelector('#view .anytime .chip-any.late:has-text("Return library book")');
+assert.equal(await page.locator('.slot[data-hour="8"] .tl-ev', { hasText: 'Return library book' }).count(), 0);
+await shot('09d-late-and-done');
 await page.locator('.drawer-h').click();
 assert.equal(await page.locator('#drawer .row', { hasText: 'Call grandma' }).count(), 0);
 await page.locator('.drawer-h').click();

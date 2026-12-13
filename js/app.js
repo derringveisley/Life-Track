@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v11';
+const APP_VERSION = 'v12';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -383,47 +383,42 @@ function dayView(d) {
   const wrap = h('div');
   if (d < t) { wrap.append(pastDay(d)); return wrap; }
   if (d === t) { const pc = progressCard(); if (pc) wrap.append(pc); }
+  // Completed items stay where they are (grayed). Today, a timed task whose time has passed without
+  // being checked off drops into Anytime (calendar events stay put).
   const items = dayItems(d);
-  const open = d === t ? items.filter(it => !itemDone(it, d)) : items;
-  const done = d === t ? items.filter(it => itemDone(it, d)) : [];
-  const timed = open.filter(taskTime);
-  const untimed = C.sortByDayOrder(state, d, open.filter(x => !taskTime(x)));
+  const nowM = d === t ? now().getHours() * 60 + now().getMinutes() : -1;
+  const overdue = it => d === t && !it.src && !!taskTime(it) && !itemDone(it, d) && endMin(it) <= nowM;
+  const timed = items.filter(it => taskTime(it) && !overdue(it));
+  const untimed = C.sortByDayOrder(state, d, items.filter(it => !taskTime(it) || overdue(it)));
   const band = anytimeGroup(d, untimed);
   if (d === t) {
-    const gets = C.listFor(state, 'get', 'today', t);
-    const openGets = gets.filter(g => g.status === 'active');
-    if (openGets.length) wrap.append(sec('Get today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })), list(openGets.map(getRow))));
-    done.push(...gets.filter(g => g.status === 'done' && g.doneDay === t));
+    const gets = C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active' || (g.status === 'done' && g.doneDay === t));
+    if (gets.length) wrap.append(sec('Get today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })), list(gets.map(getRow))));
   }
   wrap.append(timeline(d, timed, band));
   if (d > t && D.diffDays(t, d) > 7) wrap.append(h('p', { class: 'hint' }, 'Google Calendar events show up to a week ahead.'));
-  if (done.length) wrap.append(doneSection(done, d));
   return wrap;
 }
 
 // Anytime (untimed) tasks: a strip of chips right after the current hour's row (other days: the first row).
 function anytimeGroup(d, untimed) {
   const els = untimed.map(it => anyChip(it, d));
+  const openN = untimed.filter(it => !itemDone(it, d)).length;
   const grp = h('div', { class: 'anytime chips', 'data-day': d, 'aria-label': 'Anytime' },
     els.length ? els : h('div', { class: 'any-empty' }, 'Drop here for anytime'));
   return h('div', { class: 'any-strip' + (els.length ? '' : ' none') },
-    h('span', { class: 'any-lab' }, 'Anytime', els.length ? h('b', null, String(els.length)) : null), grp);
+    h('span', { class: 'any-lab' }, 'Anytime', openN ? h('b', null, String(openN)) : null), grp);
 }
 function anyChip(it, d) {
   const t = today();
-  const el = h('div', { class: 'chip-any', 'data-id': it.id },
-    d === t ? h('button', { class: 'check mini', type: 'button', 'aria-pressed': 'false', 'aria-label': 'Complete ' + it.title, onclick: () => toggleTask(it, d, false) }) : null,
-    h('button', { class: 'chip-t', type: 'button', 'aria-label': `${it.title}, anytime. Options`, onclick: () => openActions(it, { day: d }) }, it.title));
-  if (!it.src) el.dataset.drag = 'anytime';
+  const done = itemDone(it, d);
+  const tm = taskTime(it);   // only set for an overdue timed task shown here
+  const el = h('div', { class: 'chip-any' + (done ? ' done' : '') + (tm ? ' late' : ''), 'data-id': it.id },
+    d === t ? h('button', { class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false', 'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done) }) : null,
+    h('button', { class: 'chip-t', type: 'button', 'aria-label': `${it.title}, ${tm ? 'was ' + D.hhmmLabel(tm) : 'anytime'}. Options`, onclick: () => openActions(it, { day: d }) },
+      it.title, tm ? h('span', { class: 'chip-was' }, D.hhmmLabel(tm)) : null));
+  if (!it.src && !done) el.dataset.drag = 'anytime';
   return el;
-}
-
-function doneSection(items, d) {
-  const n = items.length;
-  return h('section', { class: 'sec done-sec' },
-    h('button', { class: 'link done-toggle', type: 'button', 'aria-expanded': showDone ? 'true' : 'false', onclick: () => { showDone = !showDone; render(); } },
-      showDone ? `Hide completed (${n})` : `Completed (${n}) — show`),
-    showDone ? list(items.map(it => it.kind === 'get' ? getRow(it) : dayRow(it, d, !!taskTime(it)))) : null);
 }
 
 // ----- timeline -----
@@ -501,20 +496,19 @@ function weekView(wk) {
   const t = today(), start = wk.slice(1);
   for (let i = 0; i < 7; i++) {
     const d = D.addDays(start, i);
-    let body, doneN = 0;
+    let body;
     if (d < t) {
       const recs = C.recordsOn(state, d).filter(r => r.kind !== 'trait');
       body = list(recs.map(recRow)) || h('p', { class: 'muted small' }, 'Nothing recorded.');
     } else {
       let items = dayItems(d).sort((a, b) => (taskTime(a) || '99').localeCompare(taskTime(b) || '99') || a.createdAt.localeCompare(b.createdAt));
-      if (d === t) { doneN = items.filter(it => itemDone(it, d)).length; items = items.filter(it => !itemDone(it, d)); }
       body = list(items.map(it => d === t ? dayRow(it, d, !!taskTime(it)) : peekRow(it, d, !!taskTime(it))))
-        || h('p', { class: 'muted small' }, d === t && doneN ? 'All done.' : 'Nothing yet.');
+        || h('p', { class: 'muted small' }, 'Nothing yet.');
     }
     wrap.append(h('section', { class: 'sec day-sec' + (d === t ? ' now' : ''), 'data-drop-day': d >= t ? d : null },
       h('div', { class: 'sec-h' }, linkBtn(dayHeading(d), () => schedOpen('day', d)),
         d >= t ? linkBtn('+', () => openForm({ kind: 'task', level: 'day', day: d })) : null),
-      body, doneN ? h('p', { class: 'muted small' }, `${doneN} completed`) : null));
+      body));
   }
   return wrap;
 }
@@ -1200,6 +1194,23 @@ function openCorrection(v, t) {
 }
 
 // ----- item actions -----
+function openSetTime(it, day) {
+  const t = today();
+  let def = (it.sched && it.sched.time) || '09:00';
+  if (day === t) { const n = now(), m = Math.ceil((n.getHours() * 60 + n.getMinutes()) / 15) * 15; if (toMin(def) < m) def = fromMin(Math.min(m, 23 * 60 + 45)); }
+  const inp = h('input', { class: 'input', type: 'time', value: def, step: 900, 'aria-label': 'Time' });
+  openSheet(`${it.title} · ${dayWord(day)}`, h('div', null,
+    h('div', { class: 'field' }, inp),
+    h('button', { class: 'btn primary block', type: 'button', onclick: () => {
+      const v = inp.value;
+      if (!/^\d\d:\d\d$/.test(v)) { toast('Pick a time'); return; }
+      if (day === t) { const n = now(); if (toMin(v) < n.getHours() * 60 + n.getMinutes()) { toast('Pick a time later today'); return; } }
+      closeSheet();
+      act(() => C.setTime(state, it.id, day, v, now(), it.sched && it.sched.dur));
+      toast(`${it.title} · ${D.hhmmLabel(v)}`);
+    } }, 'Save')));
+}
+
 function openActions(it, ctx = {}) {
   const t = today();
   const btns = [];
@@ -1211,6 +1222,7 @@ function openActions(it, ctx = {}) {
   }
   if (it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openForm({ edit: it }); } }, 'Edit'));
   if (it.status === 'active' && reschedBox(it, ctx.day || today())) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openReschedule(it); } }, 'Reschedule…'));
+  if (it.kind === 'task' && it.status === 'active' && !done && (ctx.day || t) >= t) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openSetTime(it, ctx.day || t); } }, taskTime(it) ? 'Change time…' : 'Set a time…'));
   if (it.kind === 'task' && it.sched && it.sched.time && it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.clearTime(state, it.id)); toast('Moved to Anytime'); } }, 'Remove time (move to Anytime)'));
   if (done && (it.recur ? true : it.doneDay === t)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.uncheck(state, it.id, now())); } }, 'Undo check-off'));
   // planning weekly/quarterly items onto a day
@@ -1672,7 +1684,7 @@ function findTarget() {
     let idx = kids.length;
     for (let i = 0; i < kids.length; i++) {
       const r = kids[i].getBoundingClientRect();
-      if (horiz ? drag.x < r.left + r.width / 2 : drag.y < r.top + r.height / 2) { idx = i; break; }
+      if (horiz ? (drag.y < r.top || (drag.y <= r.bottom && drag.x < r.left + r.width / 2)) : drag.y < r.top + r.height / 2) { idx = i; break; }
     }
     const ph = h('div', { class: 'drop-ph' + (horiz ? ' v' : ''), 'aria-hidden': 'true' });
     if (kids[idx]) ul.insertBefore(ph, kids[idx]); else ul.append(ph);

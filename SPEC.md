@@ -32,8 +32,7 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     order, so two or three appointments can share a slot. Today: past hours are dimmed and the current hour
     is marked "now". Tap an empty part of a row to add a task at that hour (on the calendar).
   - **Anytime** (untimed) tasks: a strip of small chips labelled "Anytime" with a count, right after the
-    current hour's row (it moves down as the day goes on; other days: after the first row). Swipe it
-    sideways when there are many. Tap the circle to complete, tap the title for options (incl. Reschedule…),
+    current hour's row (it moves down as the day goes on; other days: after the first row). Tap the circle to complete, tap the title for options (incl. Reschedule…),
     hold and drag to reorder or onto an hour. While dragging, an empty Anytime strip appears so a timed task
     can be dropped back to Anytime.
   - **Get today** (open gets) above the plan.
@@ -42,10 +41,14 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     Onto Anytime removes the time; onto a day in the strip or month grid moves it to that day (a timed task
     keeps its time). Repeating weekly/quarterly tasks can't take a time by drag (edit them). Repeating daily
     tasks dragged to a time keep the time from then on.
-  - **Today: completed items disappear** from Anytime, the hour rows and Get today; a "Completed (n) — show"
-    toggle at the bottom reveals them (and lets you undo). Future days show what's due/planned; past days
-    are a read-only record (metric corrections allowed).
-- **Week view**: each day's items; today hides completed items ("n completed").
+  - **Completed items stay where they are and turn gray** (struck through), in the hour rows, the Anytime
+    chips and Get today. Tap the check again to undo.
+  - **Late items**: today, a timed task whose end time has passed without being checked off moves into
+    the Anytime chips, marked with its old time in red (calendar events stay in their hour). Drag it onto a
+    later hour, use Set a time…, or just check it off.
+  - **Set a time… / Change time…** in a task's options gives it a time without dragging.
+  - Anytime chips wrap onto more lines (no sideways scrolling) so hold-and-drag works on iPhone.
+- **Week view**: each day's items; completed ones grayed.
 - **Month view**: calendar grid with dots per day; ‹ › change months; tap a day to open it.
 - **Backlog drawer** (pull-up, above the tab bar, shows a count): this week's and this quarter's open
   weekly/quarterly tasks and sub-goals, plus this week's gets. Drag one onto a day or a time, or tap +
