@@ -27,17 +27,20 @@ pulsing = syncing, grey = not connected) that shows words only when something is
   dark = to do). Tap a day; swipe the strip to change weeks; "Today" chip returns. Swiping elsewhere moves
   one day (Day view) or one week (Week view).
 - **Day view**:
-  - **Anytime** tray: untimed tasks for the day, in priority order (hold and drag to reorder). It sits
-    inside the timeline at the end of the upcoming hour (today at 2:20 → at the 3pm line; it moves down as
-    the day goes on). If an event crosses that hour, it goes just after the event. Other days: top of the day.
-  - **Get today** (open gets).
-  - **Timeline**: hour grid (7 AM–10 PM, stretched to fit events), a red "now" line today, timed tasks and
-    calendar events as blocks (overlaps side by side). Tap the circle to complete, the block for actions.
-  - **Drag** (hold 0.4 s): Anytime → timeline gives the task a time (15-min steps, never in the past) and
-    puts it on Google Calendar; timeline/backlog → Anytime removes the time; onto a day in the strip
-    or month grid moves it to that day. Repeating weekly/quarterly tasks can't take a time by drag (edit them).
-    Repeating daily tasks dragged to a time keep the time from then on.
-  - **Today: completed items disappear** from Anytime, the timeline and Get today; a "Completed (n) — show"
+  - **Hour-by-hour plan** (like a missionary daily planner): one row per hour, 6 AM–9 PM (stretched to fit
+    anything earlier or later). Everything that starts in an hour **stacks in that hour's row** in time
+    order, so two or three appointments can share a slot. Today: past hours are dimmed and the current hour
+    is marked "now". Tap an empty part of a row to add a task at that hour (on the calendar).
+  - **Anytime** tray: untimed tasks for the day, in priority order (hold and drag to reorder). It sits at
+    the end of the upcoming hour: today, right after the current hour's row (so it moves down as the day goes
+    on); other days, at the top.
+  - **Get today** (open gets) above the plan.
+  - **Drag** (hold 0.4 s): from Anytime, the Backlog or an hour row onto an hour row gives it that time —
+    top of the row = :00, then :15, :30, :45 going down (never in the past) — and puts it on Google Calendar.
+    Onto Anytime removes the time; onto a day in the strip or month grid moves it to that day (a timed task
+    keeps its time). Repeating weekly/quarterly tasks can't take a time by drag (edit them). Repeating daily
+    tasks dragged to a time keep the time from then on.
+  - **Today: completed items disappear** from Anytime, the hour rows and Get today; a "Completed (n) — show"
     toggle at the bottom reveals them (and lets you undo). Future days show what's due/planned; past days
     are a read-only record (metric corrections allowed).
 - **Week view**: each day's items; today hides completed items ("n completed").

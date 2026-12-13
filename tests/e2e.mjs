@@ -261,17 +261,22 @@ await dragTo('Pay rent', '#view ul.anytime', null);
 await page.waitForTimeout(500);
 assert.equal((await order())[0], 'Pay rent');
 // drag "Water plants" onto the timeline → it gets a time and leaves Anytime
-// Anytime sits inside the timeline at the next full hour (it's 9:00 → 10am)
-const bandLabel = await page.locator('.tl-mark .tl-label').textContent();
-const areas = await page.locator('.tl-area').evaluateAll(els => els.map(e => [+e.dataset.from, +e.dataset.to]));
-const ai = areas.findIndex(([f, t]) => f <= 17 && 17 < t);
-const from = areas[ai][0];
-await dragTo('Water plants', `.tl-area[data-from="${from}"]`, (17 - from) * 56 + 10);
+// hour-by-hour plan; Anytime sits at the end of the upcoming hour (it's 9:00 → after the 9am row)
+assert.equal(await page.locator('.tl-band').evaluate(e => e.previousElementSibling.dataset.hour), '9');
+assert.equal(await page.locator('.slot.now').getAttribute('data-hour'), '9');
+await dragTo('Water plants', '.slot[data-hour="17"]', 4);
 await toastWait('Water plants · 5:00pm');
-await page.waitForSelector('.tl-ev:has-text("Water plants")');
+await page.waitForSelector('.slot[data-hour="17"] .tl-ev:has-text("Water plants")');
+// a second item in the same hour stacks in that row
+await page.waitForTimeout(500);
+await page.locator('.slot[data-hour="17"] .slot-add').click();
+assert.equal(await page.locator('#sheetBody input[type=time]').inputValue(), '17:00');
+await fill('#fTitle', 'Feed the dog');
+await page.locator('#sheetBody input[type=time]').fill('17:15');
+await add();
+assert.deepEqual(await page.locator('.slot[data-hour="17"] .tl-t').allTextContents(), ['Water plants', 'Feed the dog']);
 assert.ok(!(await order()).includes('Water plants'));
 await shot('09b-timeline');
-assert.equal(bandLabel, '10am'); // 9:00 now → end of the upcoming hour
 // reschedule box: Mail letter → this week (back to the Backlog)
 await page.getByRole('button', { name: 'Reschedule Mail letter' }).click();
 await page.waitForSelector('#sheet:not([hidden])');
