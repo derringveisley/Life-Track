@@ -57,5 +57,22 @@
 
 <noscript>This app needs JavaScript.</noscript>
 <script type="module" src="js/app.js"></script>
+<script>
+// If the app hasn't started after a few seconds, offer a repair instead of a blank screen.
+// Repair clears only the saved app files (not your data) and reloads.
+setTimeout(function () {
+  if (window.__lifeTrackStarted) return;
+  var d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;z-index:999;background:#fff;color:#111;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font:16px -apple-system,system-ui,sans-serif';
+  d.innerHTML = '<strong style="font-size:20px">Life Track didn\u2019t start</strong><span>Tap Repair to download the app again. Your data stays on this phone.</span><button id="lt-repair" style="font:inherit;font-weight:700;padding:12px 28px;border:0;border-radius:12px;background:#1f6e3a;color:#fff">Repair</button>';
+  document.body.appendChild(d);
+  document.getElementById('lt-repair').onclick = function () {
+    var jobs = [];
+    if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+    if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+    Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
+  };
+}, 6000);
+</script>
 </body>
 </html>

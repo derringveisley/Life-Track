@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v19';
+const APP_VERSION = 'v20';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -1621,6 +1621,7 @@ function tick() {
 }
 
 async function boot() {
+  window.__lifeTrackStarted = true;
   state = await loadState();
   if (!state || !state.items) state = C.newState(today());
   if (!state.calOps) state.calOps = [];

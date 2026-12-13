@@ -185,6 +185,15 @@ Tab order: one tab per yearly goal (creation order) · Traits · Tasks · Gets �
   Duplicate names → "<name> (2)".
 - Hidden backup tab holds the full app state; **Restore** on a new phone.
 
+## Updates and offline
+- Online, the app loads fresh files first (2.5 s timeout) and falls back to its saved copy; offline, the
+  saved copy. Only complete, successful downloads are saved, and a new version is saved only if every file
+  downloads correctly — so a half-published update can't break the app.
+- The app checks for updates whenever it comes to the front and reloads into a new version once it takes
+  over. Settings shows the version and has **Check for updates**.
+- If the app doesn't start within a few seconds, a **Repair** screen appears: it clears only the saved app
+  files (never your data) and reloads.
+
 ## Other
 - One device per person.
 - Reminders come from an iPhone Shortcut (App trigger, every app, Show Notification).
