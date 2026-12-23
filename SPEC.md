@@ -46,6 +46,15 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     that appears on the right edge while dragging in Day view (the day after the one shown) — moves it
     to that day's **Anytime** (any set time is removed). Repeating weekly/quarterly tasks can't take a time by drag (edit them). Repeating daily
     tasks dragged to a time keep the time from then on.
+  - **"← Yesterday · Done" spot**: while dragging one of today's tasks, a slim tab on the left edge marks it
+    **done yesterday**. It asks what time it was done (default: its set time, else now's time of day). A
+    one-off task moves back to yesterday as done (yesterday's "not done/moved" entry is replaced and the carry
+    count drops); a repeating task records yesterday's instance as done and today's stays open. Also in the
+    task's actions as "Done yesterday…". Not for calendar events or tasks that record a number.
+  - **Past days** show the day's plan as a **grayed, read-only hour grid**: done tasks at their planned time
+    (or "Done 3:10pm" at the time they were checked off), others marked "not done", "moved → Today", etc.,
+    still in their planned slot when they had one. Items with no time sit in the Anytime strip. Other records
+    (goal progress, sub-goals, gets) are listed under "Also recorded".
   - **Completed items stay where they are and turn gray** (struck through), in the hour rows and Get today.
     Tap the check again to undo.
   - **A checked-off Anytime task leaves the chips** and shows, grayed, in the hour grid at the minute it was

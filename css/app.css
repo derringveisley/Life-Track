@@ -371,3 +371,15 @@ body.dragging-now .any-strip.none { display: flex; }
 .tl-ev.tiny .check.mini.on::after { width: 5px; height: 3px; }
 .tl-ev.short .tl-t { font-size: 13px; }
 .tl-ev.short .check.mini { width: 18px; height: 18px; }
+
+/* past days: the plan as it was, grayed and read-only */
+.past-plan .tl-ev:not(.done) { opacity: .6; filter: grayscale(1); }
+.past-plan .tl-ev.missed .tl-t { color: var(--muted); }
+.past-plan .tl-ev.missed .tl-m { font-style: italic; }
+.past-plan .chip-any:not(.done) { opacity: .6; filter: grayscale(1); }
+.past-plan .chip-any.missed .chip-was { font-style: italic; }
+.past-plan .slot-h { opacity: .7; }
+/* "Yesterday · Done" drop spot on the left while dragging today's tasks */
+.drop-next.drop-prev { right: auto; left: 0; width: 34px; min-height: 180px; justify-content: center; gap: 6px; border-radius: 0 14px 14px 0; padding: 12px 4px; background: #55635c; }
+.drop-prev b, .drop-prev span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+.drop-next.drop-prev.drop-on { background: var(--blue); transform: scale(1.06); }

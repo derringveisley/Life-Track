@@ -413,6 +413,7 @@ export function moveTask(state, id, dest, now = new Date()) {
   if (!it || it.kind !== 'task' || it.level !== 'day' || it.recur || it.src) throw new Error('Only one-off daily tasks can be moved');
   if (it.status !== 'active' || it.period < today) throw new Error('This task is closed');
   const from = it.period;
+  const was = it.sched && it.sched.time && it.sched.date === from ? { time: it.sched.time, dur: it.sched.dur || null } : {};
   let label;
   if (dest === 'week') {
     if (periodKey('week', from) !== periodKey('week', today)) throw new Error('Only this week’s tasks can move to this week');
@@ -436,7 +437,7 @@ export function moveTask(state, id, dest, now = new Date()) {
       queueCal(state, { op: 'upsert', itemId: it.id });
     }
   }
-  if (from === today) addRecord(state, it, { status: 'moved', day: today, pk: from, movedTo: label });
+  if (from === today) addRecord(state, it, { status: 'moved', day: today, pk: from, movedTo: label, ...was });
   return it;
 }
 
@@ -543,6 +544,57 @@ export function checkOff(state, id, now = new Date(), value = null) {
   it.doneRec = rec.id;
   if (it.kind === 'sub' || it.kind === 'goal') cascadeParentClosed(state, it, today, false);
   if (it.kind === 'task' && it.calEventId) queueCal(state, { op: 'upsert', itemId: it.id });
+}
+
+// Mark a task done on an earlier day (e.g. "I actually did this yesterday"), at `time` (HH:MM) that day.
+// A one-off task moves back to that day; anything recording it as not done / moved that day is replaced.
+export function doneOnDay(state, id, day, time, now = new Date()) {
+  const it = state.items[id];
+  if (!it) throw new Error('Not found');
+  const today = dayKey(now);
+  if (it.kind !== 'task' || it.src) throw new Error('Only your own tasks can be marked done on another day');
+  if (!day || day >= today) throw new Error('Pick an earlier day');
+  if (day < addDays(today, -7)) throw new Error('Only the last 7 days');
+  if (!/^\d\d:\d\d$/.test(time || '')) throw new Error('Pick a time');
+  const [hh, mm] = time.split(':').map(Number);
+  const when = new Date(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), hh, mm);
+  const at = when.toISOString();
+  if (it.metric) throw new Error('Tasks that record a number can only be checked off on their day');
+  const v = null;
+  const clearDay = () => {
+    for (const r of Object.values(state.records)) {
+      if (r.itemId === it.id && r.day === day && ['missed', 'moved', 'planmissed', 'rolled'].includes(r.status)) {
+        if (r.status === 'moved' && it.carried) it.carried--;
+        removeRecord(state, r.id);
+      }
+    }
+    state.prompts = state.prompts.filter(p => !(p.itemId === it.id && p.day === day));
+  };
+  if (it.recur) {
+    if (it.level === 'day' && !isDueOn(it, day)) throw new Error('It wasn’t due that day');
+    const pk = instancePk(it, day);
+    const key = instanceKey(it, pk);
+    const old = state.records[key];
+    if (old && old.status === 'done') throw new Error('Already done');
+    clearDay();
+    if (state.records[key]) removeRecord(state, key);
+    addRecord(state, it, { id: key, status: 'done', day, pk, at, time, value: v });
+    return it;
+  }
+  if (it.status !== 'active') throw new Error('Not active');
+  if (it.level !== 'day' && periodKey(it.level, day) !== it.period) throw new Error('It wasn’t in that ' + it.level);
+  clearDay();
+  if (it.level === 'day') {
+    it.period = day;
+    if (it.sched) { it.sched = { ...it.sched, date: day }; if (it.calEventId) queueCal(state, { op: 'upsert', itemId: it.id }); }
+  }
+  if (it.plan) delete it.plan;
+  it.status = 'done';
+  it.doneAt = at;
+  it.doneDay = day;
+  const rec = addRecord(state, it, { status: 'done', day, pk: it.period, at, time, value: v });
+  it.doneRec = rec.id;
+  return it;
 }
 
 // Undo a check-off made today
@@ -809,6 +861,7 @@ export function resolvePrompt(state, promptId, choice, now = new Date(), waitDay
         status: p.type === 'wait' ? (choice === 'waiting' ? 'waitlonger' : 'moved') : 'moved',
         day: fromDay, pk: it.period,
         movedTo: choice === 'waiting' ? `Waiting until ${addDays(today, waitDays)}` : DEST_LABEL[choice],
+        ...(it.sched && it.sched.time && it.sched.date === fromDay ? { time: it.sched.time, dur: it.sched.dur || null } : {}),
       });
       // move
       delete it.plan;

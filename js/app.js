@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v21';
+const APP_VERSION = 'v22';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -296,7 +296,7 @@ function schedOpen(level, day) {
   if (route().name !== 'plan') location.hash = '#plan'; else render();
   window.scrollTo(0, 0);
 }
-const dayWord = d => d === today() ? 'today' : d === D.addDays(today(), 1) ? 'tomorrow' : D.dayLabel(d);
+const dayWord = d => d === today() ? 'today' : d === D.addDays(today(), 1) ? 'tomorrow' : d === D.addDays(today(), -1) ? 'yesterday' : D.dayLabel(d);
 
 function viewPlan() {
   const wrap = h('div', { class: 'plan' });
@@ -504,15 +504,15 @@ function segment(d, from, to, evs, nowH) {
 function tlBlock(p, ncol, d, lo) {
   const { it } = p;
   const t = today();
-  const done = itemDone(it, d);
-  const late = isLate(it, d);
+  const done = p.past ? p.ok : itemDone(it, d);
+  const late = !p.past && isLate(it, d);
   const cont = p.ps > p.s;   // continuation of a task that started above the Anytime strip
   const top = (p.ps - lo) / 60 * HOUR_PX, height = (p.pe - p.ps) / 60 * HOUR_PX - 2;
   const w = 100 / ncol;
   const endLabel = D.hhmmLabel(fromMin(Math.min(p.e, 24 * 60 - 1)));
   const size = height < 20 ? ' tiny' : height < 40 ? ' short' : '';
   const el = h('div', {
-    class: 'tl-ev' + size + (it.src ? ' cal' : '') + (done ? ' done' : '') + (late ? ' late' : '') + (ncol / p.span > 1.5 ? ' narrow' : '') + (cont ? ' cont' : ''),
+    class: 'tl-ev' + size + (it.src ? ' cal' : '') + (done ? ' done' : '') + (p.past && !done ? ' missed' : '') + (late ? ' late' : '') + (ncol / p.span > 1.5 ? ' narrow' : '') + (cont ? ' cont' : ''),
     'data-id': it.id, 'data-start': fromMin(p.s),
     style: `top:${top}px;height:${Math.max(14, height)}px;left:calc(${p.col * w}% + 2px);width:calc(${w * p.span}% - 4px)`,
   },
@@ -520,7 +520,10 @@ function tlBlock(p, ncol, d, lo) {
       class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false',
       'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done),
     }) : null,
-    h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${p.doneAt ? 'done at ' : ''}${D.hhmmLabel(fromMin(p.s))}. Options`, onclick: () => openActions(it, { day: d }) },
+    p.past ? h('div', { class: 'tl-body' },
+      h('span', { class: 'tl-t' }, cont ? `${it.title} (cont.)` : it.title),
+      h('span', { class: 'tl-m' }, p.label || [D.hhmmLabel(fromMin(p.s)), h('span', { class: 'tl-end' }, ` – ${endLabel}`)]))
+    : h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${p.doneAt ? 'done at ' : ''}${D.hhmmLabel(fromMin(p.s))}. Options`, onclick: () => openActions(it, { day: d }) },
       h('span', { class: 'tl-t' }, cont ? `${it.title} (cont.)` : it.title),
       p.doneAt ? h('span', { class: 'tl-m' }, 'Done ' + D.hhmmLabel(fromMin(p.s)))
         : h('span', { class: 'tl-m' }, D.hhmmLabel(taskTime(it)), h('span', { class: 'tl-end' }, ` – ${endLabel}`), it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '', late ? ' · not done' : '')));
@@ -528,9 +531,48 @@ function tlBlock(p, ncol, d, lo) {
   return el;
 }
 
+// A past day: what was planned and done, as a grayed, read-only hour grid. Done tasks sit at their planned
+// time (or the time they were checked off); ones not done are marked so. Other records are listed below.
+const NOT_DONE = { missed: 'not done', planmissed: 'not done', moved: 'moved', rolled: 'rolled over', dropped: 'dropped' };
 function pastDay(d) {
-  const recs = C.recordsOn(state, d).filter(r => r.kind !== 'trait');
-  return h('div', null, sec('What happened', null, list(recs.map(recRow)) || empty('Nothing recorded this day.')));
+  const evs = [], chips = [], other = [], seen = new Set();
+  const plannedTime = it => it && ((it.recur && taskTime(it)) || (it.sched && it.sched.date === d && it.sched.time) || (it.time && it.src && it.period === d && it.time)) || null;
+  const place = (it, ok, label, tm, dur) => {
+    if (tm) { const s0 = toMin(tm); evs.push({ it, s: s0, e: Math.min(24 * 60, s0 + Math.max(15, dur || 15)), past: true, ok, label }); }
+    else chips.push({ it, ok, label });
+  };
+  for (const r of C.recordsOn(state, d)) {
+    if (r.kind === 'trait') continue;
+    if (r.kind !== 'task' || !(r.status === 'done' || NOT_DONE[r.status])) { other.push(r); continue; }
+    if (seen.has(r.itemId)) continue;
+    seen.add(r.itemId);
+    const live = state.items[r.itemId];
+    const it = live || { id: r.itemId, title: r.title };
+    const pt = plannedTime(live);
+    const dur = live && live.sched && live.sched.dur;
+    if (r.status === 'done') {
+      const at = r.at ? new Date(r.at) : null;
+      const doneTm = r.time || (at && D.dayKey(at) === d ? fromMin(at.getHours() * 60 + at.getMinutes()) : null);
+      place(it, true, pt ? null : (doneTm ? 'Done ' + D.hhmmLabel(doneTm) : 'done'), pt || doneTm, pt ? dur : 15);
+    } else place(it, false, NOT_DONE[r.status] + (r.movedTo ? ' → ' + r.movedTo : ''), pt || r.time, pt ? dur : r.dur);
+  }
+  // still waiting for a decision (the morning check-in)
+  for (const it of Object.values(state.items)) {
+    if (it.kind === 'task' && it.level === 'day' && !it.recur && it.status === 'active' && it.period === d && !seen.has(it.id)) place(it, false, 'not done', plannedTime(it), it.sched && it.sched.dur);
+  }
+  const wrap = h('div');
+  if (!evs.length && !chips.length && !other.length) { wrap.append(empty('Nothing recorded this day.')); return wrap; }
+  if (evs.length || chips.length) {
+    const band = h('div', { class: 'any-strip' + (chips.length ? '' : ' none') },
+      h('span', { class: 'any-lab' }, 'Anytime'),
+      h('div', { class: 'anytime chips' }, chips.map(c => h('div', { class: 'chip-any' + (c.ok ? ' done' : ' missed') },
+        h('span', { class: 'chip-t' }, c.it.title, c.ok ? null : h('span', { class: 'chip-was' }, c.label))))));
+    const tl = timeline(d, [], band, evs);
+    tl.classList.add('past-plan');
+    wrap.append(tl);
+  }
+  if (other.length) wrap.append(sec('Also recorded', null, list(other.map(recRow))));
+  return wrap;
 }
 
 function weekView(wk) {
@@ -1252,6 +1294,27 @@ function openSetTime(it, day) {
     } }, 'Save')));
 }
 
+// Tasks that can be marked done on an earlier day (your own, no number to record; a repeat must have been due)
+function canDoneEarlier(it) {
+  if (!it || it.kind !== 'task' || it.src || it.metric || it.status !== 'active') return false;
+  const y = D.addDays(today(), -1);
+  if (it.recur) return (it.level !== 'day' || C.isDueOn(it, y)) && !C.isDoneOn(state, it, y);
+  return it.level === 'day' || D.periodKey(it.level, y) === it.period;
+}
+function openDoneEarlier(it, day) {
+  const def = taskTime(it) || fromMin(Math.min(Math.floor((now().getHours() * 60 + now().getMinutes()) / 15) * 15, 23 * 60 + 45));
+  const inp = h('input', { class: 'input', type: 'time', value: def, step: 900, 'aria-label': 'Time it was done' });
+  openSheet(`Done ${dayWord(day)}: ${it.title}`, h('div', null,
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'What time did you do it?'),
+    h('div', { class: 'field' }, inp),
+    h('button', { class: 'btn primary block', type: 'button', onclick: () => {
+      const v = inp.value;
+      if (!/^\d\d:\d\d$/.test(v)) { toast('Pick a time'); return; }
+      closeSheet();
+      if (act(() => C.doneOnDay(state, it.id, day, v, now()))) toast(`${it.title} · done ${dayWord(day)} ${D.hhmmLabel(v)}`);
+    } }, 'Mark done')));
+}
+
 function openActions(it, ctx = {}) {
   const t = today();
   const btns = [];
@@ -1265,6 +1328,7 @@ function openActions(it, ctx = {}) {
   if (it.status === 'active' && reschedBox(it, ctx.day || today())) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openReschedule(it); } }, 'Reschedule…'));
   if (it.kind === 'task' && it.status === 'active' && !done && (ctx.day || t) >= t) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openSetTime(it, ctx.day || t); } }, taskTime(it) ? 'Change time…' : 'Set a time…'));
   if (it.kind === 'task' && it.sched && it.sched.time && it.status === 'active') btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.clearTime(state, it.id)); toast('Moved to Anytime'); } }, 'Remove time (move to Anytime)'));
+  if ((ctx.day || t) === t && !done && canDoneEarlier(it)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); openDoneEarlier(it, D.addDays(t, -1)); } }, 'Done yesterday…'));
   if (done && (it.recur ? true : it.doneDay === t)) btns.push(h('button', { class: 'btn block', type: 'button', onclick: () => { closeSheet(); act(() => C.uncheck(state, it.id, now())); } }, 'Undo check-off'));
   // planning weekly/quarterly items onto a day
   if (C.isPlannable(it) && it.status === 'active' && !done) {
@@ -1694,6 +1758,13 @@ function startDrag() {
     drag.nextEl = h('div', { class: 'drop-next', 'data-drop-day': next, 'aria-hidden': 'true' },
       h('b', null, dayWord(next).replace(/^./, c => c.toUpperCase()) + ' →'), h('span', null, 'Anytime'));
     document.body.append(drag.nextEl);
+    const dit = state.items[drag.id];
+    if (drawerDay() === today() && canDoneEarlier(dit)) {
+      const y = D.addDays(today(), -1);
+      drag.prevEl = h('div', { class: 'drop-next drop-prev', 'data-drop-done': y, 'aria-hidden': 'true' },
+        h('b', null, '← Yesterday'), h('span', null, 'Done'));
+      document.body.append(drag.prevEl);
+    }
   }
   if (navigator.vibrate) navigator.vibrate(8);
   moveGhost();
@@ -1752,6 +1823,12 @@ function findTarget() {
     drag.target = { kind: 'time', day: seg.dataset.slotDay, time: fromMin(m) };
     return;
   }
+  const doneEl = el.closest('[data-drop-done]');
+  if (doneEl) {
+    doneEl.classList.add('drop-on');
+    drag.target = { kind: 'done', day: doneEl.dataset.dropDone };
+    return;
+  }
   const dayEl = el.closest('[data-drop-day]');
   if (dayEl) {
     dayEl.classList.add('drop-on');
@@ -1779,6 +1856,7 @@ function endDrag(cancel) {
   clearInterval(d.scroller);
   d.ghost.remove();
   if (d.nextEl) d.nextEl.remove();
+  if (d.prevEl) d.prevEl.remove();
   d.li.classList.remove('drag-src');
   document.body.classList.remove('dragging-now');
   $('#drawer').classList.remove('peek');
@@ -1803,6 +1881,7 @@ function dropOn(d, target) {
       commit();
       return;
     }
+    if (target.kind === 'done') { openDoneEarlier(it, target.day); return; }
     if (target.kind === 'time') {
       if (it.kind === 'sub') {
         C.planItem(state, it.id, target.day, now());

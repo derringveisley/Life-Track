@@ -587,3 +587,29 @@ test('month periods', async () => {
   assert.equal(D.nextPeriod('month', '2026-12'), '2027-01');
   assert.equal(D.periodLabel('month', '2026-12'), 'December 2026');
 });
+
+test('done on an earlier day: carried task back to yesterday, recurring missed → done', () => {
+  const s = fresh('2026-01-05');
+  const call = mk(s, { kind: 'task', level: 'day', title: 'Call dentist', sched: { date: '2026-01-05', time: '10:00', dur: 30 } });
+  const gym = mk(s, { kind: 'task', level: 'day', title: 'Gym', recur: { type: 'weekdays', days: [0, 1, 2, 3, 4, 5, 6] } });
+  C.closeThrough(s, at('2026-01-06'));
+  const p = s.prompts.find(x => x.itemId === call.id);
+  C.resolvePrompt(s, p.id, 'today', at('2026-01-06'));
+  assert.equal(s.items[call.id].period, '2026-01-06');
+  // "I actually did it yesterday at 4pm"
+  assert.throws(() => C.doneOnDay(s, call.id, '2026-01-06', '16:00', at('2026-01-06')));
+  C.doneOnDay(s, call.id, '2026-01-05', '16:00', at('2026-01-06', 8));
+  const it = s.items[call.id];
+  assert.equal(it.status, 'done'); assert.equal(it.doneDay, '2026-01-05'); assert.equal(it.period, '2026-01-05');
+  assert.equal(it.carried, 0);
+  const recs = Object.values(s.records).filter(r => r.itemId === call.id);
+  assert.deepEqual(recs.map(r => [r.status, r.day, r.time]), [['done', '2026-01-05', '16:00']]);
+  assert.equal(new Date(recs[0].at).getHours(), 16);
+  assert.ok(!C.tasksForDay(s, '2026-01-06').some(x => x.id === call.id));
+  // recurring: yesterday's "missed" becomes done; today's instance stays open
+  assert.equal(s.records[`${gym.id}@2026-01-05`].status, 'missed');
+  C.doneOnDay(s, gym.id, '2026-01-05', '07:30', at('2026-01-06', 8));
+  assert.equal(s.records[`${gym.id}@2026-01-05`].status, 'done');
+  assert.ok(!C.isDoneOn(s, s.items[gym.id], '2026-01-06'));
+  assert.throws(() => C.doneOnDay(s, gym.id, '2026-01-05', '08:00', at('2026-01-06', 8)));
+});

@@ -1,7 +1,7 @@
 // Offline support: keep a copy of the app's files; never touch Google requests.
 // Online: load fresh files first (quick timeout), fall back to the saved copy. Offline: saved copy.
 // Only complete, successful downloads are ever saved, so a half-published update can't break the app.
-const CACHE = 'goals-v29';
+const CACHE = 'goals-v30';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/core.js', 'js/dates.js', 'js/store.js', 'js/sync.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

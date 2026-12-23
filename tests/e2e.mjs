@@ -321,7 +321,9 @@ await page.locator('#view .seg').getByRole('button', { name: 'Month', exact: tru
 assert.equal(await page.locator('.mv-day.today .mv-num').textContent(), '11');
 await shot('12-plan-month');
 await page.locator('.mv-day', { has: page.locator('.mv-num', { hasText: /^5$/ }) }).first().click();
-await page.waitForSelector('.sec:has-text("What happened") >> text=Weigh-in');
+await page.waitForSelector('.past-plan .tl-ev.done:has-text("Weigh-in")');
+assert.equal(await page.locator('.past-plan .check, .past-plan [data-drag], .past-plan .slot-add').count(), 0); // read-only
+await shot('12b-past-day');
 // Tuesday arrives: planned weekly task is on today; checking it off completes it and hides it
 await page.clock.setFixedTime(T('2026-01-13T07:00:00-06:00'));
 await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -384,6 +386,25 @@ await shot('09d-late-and-done');
 await page.locator('.drawer-h').click();
 assert.equal(await page.locator('#drawer .row', { hasText: 'Call grandma' }).count(), 0);
 await page.locator('.drawer-h').click();
+
+// drag an open Anytime task onto the "Yesterday · Done" spot → asks the time → done on yesterday's grid
+const yTitle = await page.evaluate(async () => {
+  const S = await import('/js/store.js'); const st = await S.loadState();
+  const ids = [...document.querySelectorAll('#view .anytime .chip-any:not(.done):not(.late)')].map(e => e.dataset.id);
+  const it = ids.map(id => st.items[id]).find(x => x && x.kind === 'task' && !x.recur && !x.metric);
+  return it.title;
+});
+await dragTo(yTitle, '.drop-prev', null);
+await page.waitForSelector('#sheetTitle:has-text("Done yesterday")');
+await page.waitForTimeout(500);
+await page.fill('input[aria-label="Time it was done"]', '19:00');
+await page.getByRole('button', { name: 'Mark done', exact: true }).click();
+await toastWait(`${yTitle} · done yesterday 7:00pm`);
+assert.equal(await page.locator('#view .chip-t', { hasText: yTitle }).count(), 0);
+await page.locator('.ws-day.past').last().click();
+await page.waitForSelector(`.past-plan .tl-ev.done:has-text("${yTitle}") >> text=Done 7:00pm`);
+await shot('09e-yesterday');
+await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click();
 
 // dark mode render
 await page.emulateMedia({ colorScheme: 'dark' });
