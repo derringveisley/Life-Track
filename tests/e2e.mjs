@@ -249,7 +249,7 @@ const dragTo = (srcText, targetSel, dy) => page.evaluate(async ({ srcText, targe
   const el = document.querySelector(targetSel);
   if (dy !== null) window.scrollTo(0, el.getBoundingClientRect().top + scrollY + dy - 300);
   await sleep(30);
-  const tr = el.getBoundingClientRect(), chips = el.classList.contains('chips'), gx = chips ? tr.left + 8 : tr.left + Math.min(120, tr.width / 2), gy = chips ? tr.top + 12 : tr.top + (dy ?? 4);
+  const tr = el.getBoundingClientRect(), chips = el.classList.contains('chips'), gx = chips ? tr.left + 8 : tr.left + Math.min(120, tr.width / 2), gy = chips ? tr.top + 12 : el.classList.contains('drop-next') ? tr.top + tr.height / 2 : tr.top + (dy ?? 4);
   for (let i = 1; i <= 12; i++) { document.dispatchEvent(new TouchEvent('touchmove', { touches: [mk(x + (gx - x) * i / 12, y + (gy - y) * i / 12)], changedTouches: [mk(gx, gy)], bubbles: true, cancelable: true })); await sleep(10); }
   document.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [mk(gx, gy)], bubbles: true }));
 }, { srcText, targetSel, dy });
@@ -331,8 +331,14 @@ await page.locator('.ws-foot').getByRole('button', { name: 'Today' }).click().ca
 await page.waitForSelector('#view .anytime >> text=Call grandma');
 await page.getByRole('button', { name: 'Complete Call grandma' }).click();
 await page.waitForTimeout(300);
-// completed: stays in place, grayed
-await page.waitForSelector('#view .anytime .chip-any.done:has-text("Call grandma")');
+// completed Anytime task: leaves the chips and shows in the plan at the time it was checked off (7:00), grayed
+await page.waitForSelector('.tl-ev.done[data-start="07:00"]:has-text("Call grandma") >> text=Done 7:00am');
+assert.equal(await page.locator('#view .anytime .chip-t', { hasText: 'Call grandma' }).count(), 0);
+// undo puts it back in Anytime
+await page.getByRole('button', { name: 'Undo Call grandma' }).click();
+await page.waitForSelector('#view .anytime .chip-any:not(.done):has-text("Call grandma")');
+await page.getByRole('button', { name: 'Complete Call grandma' }).click();
+await page.waitForSelector('.tl-ev.done:has-text("Call grandma")');
 assert.equal(await page.locator('.done-toggle').count(), 0);
 // Set a time… from the options sheet (no drag)
 await fab(); await fill('#fTitle', 'Return library book'); await add();

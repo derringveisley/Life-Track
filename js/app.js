@@ -6,7 +6,7 @@ import { loadState, saveState, requestPersistence, getSetting, setSetting } from
 // ---------------- state ----------------
 let state = null;
 let conn = getSetting('conn');           // { url, secret, sheetUrl, sheetName }
-const APP_VERSION = 'v20';
+const APP_VERSION = 'v21';
 let ui = getSetting('ui', { listTab: 'tasks' });
 if (!['day', 'week', 'month'].includes(ui.schedLevel)) ui.schedLevel = ui.schedLevel === 'quarter' ? 'month' : 'day';
 if (!['tasks', 'gets'].includes(ui.listTab)) ui.listTab = 'tasks';
@@ -385,15 +385,25 @@ function dayView(d) {
   if (d === t) { const pc = progressCard(); if (pc) wrap.append(pc); }
   // Completed items stay where they are (grayed). Late ones (time passed, not done) show red in their
   // hour AND as a chip in Anytime, marked with their time.
+  // An Anytime task checked off today leaves the chips and shows in the plan at the time it was checked off.
   const items = dayItems(d);
   const timed = items.filter(it => taskTime(it));
-  const untimed = C.sortByDayOrder(state, d, items.filter(it => !taskTime(it) || isLate(it, d)));
+  const doneAt = it => {
+    if (d !== t || taskTime(it) || !itemDone(it, d)) return null;
+    const rec = doneRecordToday(it, d);
+    if (!rec || !rec.at) return null;
+    const at = new Date(rec.at);
+    return D.dayKey(at) === d ? at.getHours() * 60 + at.getMinutes() : null;
+  };
+  const checkedOff = items.map(it => ({ it, s: doneAt(it) })).filter(x => x.s !== null).map(x => ({ ...x, e: Math.min(24 * 60, x.s + 15), doneAt: true }));
+  const placed = new Set(checkedOff.map(x => x.it.id));
+  const untimed = C.sortByDayOrder(state, d, items.filter(it => (!taskTime(it) && !placed.has(it.id)) || isLate(it, d)));
   const band = anytimeGroup(d, untimed);
   if (d === t) {
     const gets = C.listFor(state, 'get', 'today', t).filter(g => g.status === 'active' || (g.status === 'done' && g.doneDay === t));
     if (gets.length) wrap.append(sec('Get today', linkBtn('Add', () => openForm({ kind: 'get', level: 'today' })), list(gets.map(getRow))));
   }
-  wrap.append(timeline(d, timed, band));
+  wrap.append(timeline(d, timed, band, checkedOff));
   if (d > t && D.diffDays(t, d) > 7) wrap.append(h('p', { class: 'hint' }, 'Google Calendar events show up to a week ahead.'));
   return wrap;
 }
@@ -437,13 +447,13 @@ const hourLabel = hr => hr === 0 || hr === 24 ? '12am' : hr < 12 ? hr + 'am' : h
 // by side. The Anytime strip sits after the current hour's row (other days: after the first row) and is the
 // only part that grows; a task running across it is drawn in two pieces.
 const HOUR_PX = 56;
-function timeline(d, timed, band) {
+function timeline(d, timed, band, extra = []) {
   const isToday = d === today();
   const nowH = isToday ? now().getHours() : -1;
   let from = 6, to = 22;
   if (isToday) { from = Math.min(from, nowH); to = Math.max(to, nowH + 1); }
   const evs = timed.map(it => { const s0 = toMin(taskTime(it)); return { it, s: s0, e: Math.min(24 * 60, Math.max(endMin(it), s0 + 15)) }; })
-    .sort((a, b) => a.s - b.s || a.it.title.localeCompare(b.it.title));
+    .concat(extra).sort((a, b) => a.s - b.s || a.it.title.localeCompare(b.it.title));
   for (const ev of evs) { from = Math.min(from, Math.floor(ev.s / 60)); to = Math.max(to, Math.ceil(ev.e / 60)); }
   to = Math.min(24, to);
   const split = Math.min(to, (isToday ? nowH : from) + 1);
@@ -503,16 +513,17 @@ function tlBlock(p, ncol, d, lo) {
   const size = height < 20 ? ' tiny' : height < 40 ? ' short' : '';
   const el = h('div', {
     class: 'tl-ev' + size + (it.src ? ' cal' : '') + (done ? ' done' : '') + (late ? ' late' : '') + (ncol / p.span > 1.5 ? ' narrow' : '') + (cont ? ' cont' : ''),
-    'data-id': it.id, 'data-start': taskTime(it),
+    'data-id': it.id, 'data-start': fromMin(p.s),
     style: `top:${top}px;height:${Math.max(14, height)}px;left:calc(${p.col * w}% + 2px);width:calc(${w * p.span}% - 4px)`,
   },
     d === t && !it.src && !cont ? h('button', {
       class: 'check mini' + (done ? ' on' : ''), type: 'button', 'aria-pressed': done ? 'true' : 'false',
       'aria-label': (done ? 'Undo ' : 'Complete ') + it.title, onclick: () => toggleTask(it, d, done),
     }) : null,
-    h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${D.hhmmLabel(taskTime(it))}. Options`, onclick: () => openActions(it, { day: d }) },
+    h('button', { class: 'tl-body', type: 'button', 'aria-label': `${it.title}, ${p.doneAt ? 'done at ' : ''}${D.hhmmLabel(fromMin(p.s))}. Options`, onclick: () => openActions(it, { day: d }) },
       h('span', { class: 'tl-t' }, cont ? `${it.title} (cont.)` : it.title),
-      h('span', { class: 'tl-m' }, D.hhmmLabel(taskTime(it)), h('span', { class: 'tl-end' }, ` – ${endLabel}`), it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '', late ? ' · not done' : '')));
+      p.doneAt ? h('span', { class: 'tl-m' }, 'Done ' + D.hhmmLabel(fromMin(p.s)))
+        : h('span', { class: 'tl-m' }, D.hhmmLabel(taskTime(it)), h('span', { class: 'tl-end' }, ` – ${endLabel}`), it.src ? ' · Calendar' : '', it.recur ? ' · ↻' : '', late ? ' · not done' : '')));
   if (!it.src && !done && d >= t && !cont) el.dataset.drag = 'slot';
   return el;
 }

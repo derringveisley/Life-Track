@@ -46,8 +46,10 @@ pulsing = syncing, grey = not connected) that shows words only when something is
     that appears on the right edge while dragging in Day view (the day after the one shown) — moves it
     to that day's **Anytime** (any set time is removed). Repeating weekly/quarterly tasks can't take a time by drag (edit them). Repeating daily
     tasks dragged to a time keep the time from then on.
-  - **Completed items stay where they are and turn gray** (struck through), in the hour rows, the Anytime
-    chips and Get today. Tap the check again to undo.
+  - **Completed items stay where they are and turn gray** (struck through), in the hour rows and Get today.
+    Tap the check again to undo.
+  - **A checked-off Anytime task leaves the chips** and shows, grayed, in the hour grid at the minute it was
+    checked off ("Done 8:00am", a 15-minute block). Undo puts it back in Anytime.
   - **Late items**: today, a timed task whose end time has passed without being checked off stays in its
     hour, shown in red with "not done", **and** as a red chip in Anytime marked with its time. Check off
     either one, or drag either to a later time (both update).
